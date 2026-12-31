@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One Drop</title>
+<meta name="description" content="Turn a drop of liquid until its shadow becomes a picture. Up to 100,000 grains, moved live by Blood, Rust or JavaScript, and you can switch while it runs.">
+<meta name="theme-color" content="#0d0807">
+<meta property="og:type" content="website">
+<meta property="og:title" content="One Drop">
+<meta property="og:description" content="Turn a drop of liquid until its shadow becomes a picture. Up to 100,000 grains, moved live by Blood, Rust or JavaScript, and you can switch while it runs.">
+<meta property="og:url" content="https://chakibbelgaid.com/one-drop/">
+<meta property="og:image" content="https://chakibbelgaid.com/one-drop/docs/thumbnail.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A sculpture of glossy red liquid in front of a lamp, and its heart-shaped shadow on the wall.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://chakibbelgaid.com/one-drop/">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rosarivo:ital@0;1&family=Instrument+Sans:wght@500;600&display=swap">
+<link rel="stylesheet" href="game.css">
+</head>
+<body>
+<main>
+  <canvas id="view" aria-label="A drop of red liquid in front of a lamp, and its shadow on the wall. Drag to turn it, tap to poke it. The arrow keys turn it too."></canvas>
+  <header><div id="shelf" aria-label="Shadows found"></div><div id="tools"><button id="hint" type="button">Hint</button><button id="mute" type="button">Sound on</button></div></header>
+  <div id="talk"><p id="say" role="status"></p><p id="sides"></p><button id="next" type="button" class="main" hidden>Next drop</button></div>
+  <section id="title"><h1>One Drop</h1><p>It has more than one shadow.</p><button id="go" type="button" class="main" disabled>Hold it to the light</button></section>
+  <aside id="race" aria-label="Programming languages compared">
+    <p><b id="grains">…</b> grains<span>, moved by</span></p>
+    <div id="swap"><button id="inBlood" type="button" aria-pressed="true"><span>Blood</span><small><b>–</b> ms</small></button><button id="inRust" type="button" aria-pressed="false"><span>Rust</span><small><b>–</b> ms</small></button><button id="inJs" type="button" aria-pressed="false"><span>JavaScript</span><small><b>–</b> ms</small></button><button id="inRattle" type="button" aria-expanded="false" aria-controls="native"><span>Rattle</span><small>on Linux</small></button></div>
+    <div id="limit" class="bars" hidden></div>
+    <p id="verdict" role="status">Milliseconds a frame. Switch while it moves.</p>
+    <div id="native" hidden><p>Rattle’s own compiler only makes Linux programs, so it isn’t live in this page. This is the same frame outside of the browser, with 100,000 grains:</p><div id="outside" class="bars"></div><p>Measured beforehand on one core of a 2.1 GHz Xeon, not on your device. Blood, Rust and Rattle draw the same picture to the last byte. No difference between them held up when I measured twice.</p></div>
+    <div id="more" hidden><p>All do the same work: one step of the liquid and its new skin, a grid of two million boxes, on one thread. The light, glass and shadow are drawn by the graphics card and cost the same in all.</p><p>Blood, Rust and Rattle use vector instructions, four or eight numbers at a time. JavaScript has none, and that is more than half of its gap: Rust without them took 1.8 times as long as Rust with them.</p><p>Rust and Rattle compile the very same file. Rattle was built without its proofs. WebGPU could move the liquid too, but would no longer compare the languages. <a href="https://github.com/chakib-belgaid/one-drop" target="_blank" rel="noopener">Code and measurements</a></p></div>
+    <div id="keys"><button id="test" type="button">Find the limit</button><button id="about" type="button" aria-expanded="false">Is it fair?</button><button id="shut" type="button">Close</button></div>
+  </aside>
+  <p id="sorry" role="alert" hidden></p>
+</main>
+<noscript>One Drop needs JavaScript to run.</noscript>
+<script type="module" src="host.js"></script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+/// The tank: the liquid with everything it needs from one frame to the next.
+namespace onedrop
+
+pub struct Tank {
+    pub n: u64
+    pub p: Vec<f32>
+    spare: Vec<f32>
+    cells: Vec<u32>
+    g: Vec<f32>
+    pub push: Vec<f32>
+    pub rest: f32
+    a: Boxes
+    b: Boxes
+    lit: Vec<f32>
+    pub age: u64
+    /// How many grains there is room for; `n` of them take part.
+    pub room: u64
+}
+
+/// Bytes for one picture: the skin, the light, and where there is something at all.
+pub const SHEET: u64 = MMM + NNN + 4096
+
+pub fn Tank.new(n: u64) -> Tank {
+    let t = Tank {
+        n, p: Vec.filled(n * GRAIN, 0.0f32), spare: Vec.filled(n * GRAIN, 0.0f32), cells: Vec.filled(NNN + 1, 0u32),
+        g: Vec.filled(NNN * 4, 0.0f32), push: Vec.filled(NNN * 4, 0.0f32), rest: 4.0, a: Boxes.new(), b: Boxes.new(),
+        lit: Vec.filled(NNN, 1.0f32), age: 0, room: n,
+    }
+    t.shape(0)
+    t.fill()
+    t
+}
+
+/// What pulls the liquid into body `i`: every node outside points the way in.
+pub fn Tank.shape(mut t: Tank, i: u64) {
+    let d = body(i).gaps()
+    t.rest = t.n.to_f32() / volume(d)
+    for z in 1..N - 1 { for y in 1..N - 1 { for x in 1..N - 1 {
+        let k = (z * N + y) * N + x
+        let gx = d[k + 1] - d[k - 1]
+        let gy = d[k + N] - d[k - N]
+        let gz = d[k + NN] - d[k - NN]
+        let s = keep((d[k] + 0.9) * 0.6, 0.0, 1.0) / high((gx * gx + gy * gy + gz * gz).sqrt(), 0.2)
+        t.push[k * 4] = -gx * s
+        t.push[k * 4 + 1] = -gy * s
+        t.push[k * 4 + 2] = -gz * s
+        t.push[k * 4 + 3] = keep(1.0 - d[k] * 0.3, 0.0, 1.0)
+    } } }
+}
+
+/// Lays the grains out evenly inside the first body, the drop.
+@overflow(wrap)
+pub fn Tank.fill(mut t: Tank) {
+    let r = 0.6 * SPAN
+    let s: u32 = 7
+    for i in 0..t.n {
+        // evenly in a ball: a spiral over the sphere, with radii that fill the volume
+        s = s * 1664525 + 1013904223
+        let u = (i.to_f32() + 0.5) / t.n.to_f32()
+        let rr = r * (((s >> 8).to_f32() / 16777216.0 * 0.999 + 0.0005).ln() / 3.0).exp()
+        let y = 1.0 - 2.0 * u
+        let q = (1.0 - y * y).sqrt()
+        let a = i.to_f32() * 2.3999632
+        let k = i * GRAIN
+        t.p[k] = MID + a.cos() * q * rr
+        t.p[k + 1] = MID + y * rr
+        t.p[k + 2] = MID + a.sin() * q * rr
+        t.p[k + 3] = t.rest
+        t.p[k + 7] = 1.0
+    }
+    t.sort()
+}
+
+/// Puts grains that are close to each other next to each other in memory.
+@overflow(wrap)
+pub fn Tank.sort(mut t: Tank) {
+    std.slice.fill<u32>(mut t.cells, 0)
+    for i in 0..t.n { t.cells[cell(t.p, i) + 1] = t.cells[cell(t.p, i) + 1] + 1 }
+    for i in 0..NNN { t.cells[i + 1] = t.cells[i + 1] + t.cells[i] }
+    for i in 0..t.n {
+        let c = cell(t.p, i)
+        let to = t.cells[c].to_u64() * GRAIN
+        t.cells[c] = t.cells[c] + 1
+        carry(t.p[i * GRAIN..i * GRAIN + GRAIN], mut t.spare[to..to + GRAIN])
+    }
+    std.mem.swap(mut t.p, mut t.spare)
+}
+
+@inline(always) @overflow(wrap)
+fn carry(from: [f32], mut to: [f32]) {
+    put4(get4(from, 0), mut to, 0)
+    put4(get4(from, 4), mut to, 4)
+    put4(get4(from, 8), mut to, 8)
+    put4(get4(from, 12), mut to, 12)
+    put4(get4(from, 16), mut to, 16)
+}
+
+@inline(always) @overflow(wrap)
+fn cell(p: [f32], i: u64) -> u64 { (p[i * GRAIN + 2].to_u64() * N + p[i * GRAIN + 1].to_u64()) * N + p[i * GRAIN].to_u64() }
+
+/// One step of the liquid.
+pub fn Tank.step(mut t: Tank, air: Air) {
+    if t.age % 12 == 0 { t.sort() }
+    t.age += 1
+    std.slice.fill<f32>(mut t.g, 0.0)
+    give(t.p, t.n, mut t.g, Feel { dt: air.dt, rest: t.rest, stiff: air.stiff * t.rest, thick: air.thick * t.rest })
+    settle(mut t.g, t.push, air)
+    take(mut t.p, t.n, t.g, air.dt)
+}
+
+/// Everything the picture needs, into `out`.
+pub fn Tank.skin(mut t: Tank, mut out: [u8], light: P3) requires out.len == SHEET {
+    pour(t.p, t.n, mut t.a.v, mut t.a.has, t.rest)
+    // twice in every direction, the second time wider: as smooth as five narrow ones
+    soften(t.a.v, t.a.has, mut t.b.v, mut t.b.has, 1)
+    soften(t.b.v, t.b.has, mut t.a.v, mut t.a.has, 2)
+    soften(t.a.v, t.a.has, mut t.b.v, mut t.b.has, M)
+    soften(t.b.v, t.b.has, mut t.a.v, mut t.a.has, 2 * M)
+    soften(t.a.v, t.a.has, mut t.b.v, mut t.b.has, MM)
+    soften(t.b.v, t.b.has, mut t.a.v, mut t.a.has, 2 * MM)
+    pack(t.a.v, t.a.has, mut out[0..MMM])
+    shine(t.g, mut t.lit, mut out[MMM..MMM + NNN], t.rest, light.x, light.y, light.z)
+    let found: [u8; 4096] = [0; 4096]
+    blocks(out[0..MMM], t.a.has, mut found)
+    let _ = std.slice.copy_from<u8>(mut out[MMM + NNN..SHEET], found)
+}

@@ -1,0 +1,152 @@
+/// The doorway to the tank: what a page's worker can call.
+namespace onedrop
+
+@export("od_tank")
+pub fn od_tank(n: u32) -> u64 { std.hot.box_new<Tank>(Tank.new(n.to_u64())) }
+
+@export("od_drain")
+pub fn od_drain(h: u64) { std.hot.box_drop<Tank>(h) }
+
+/// Lets only the first `n` grains take part: for measuring what a grain costs.
+@export("od_use")
+pub fn od_use(h: u64, n: u32) { std.hot.try_with_box_mut<Tank, ()>(h) { mut t => t.n = std.num.min(n.to_u64(), t.room) } ?? () }
+
+/// How many numbers `Air` has.
+pub const AIR: u64 = 21
+
+@export("od_shape")
+pub fn od_shape(h: u64, i: u32) { std.hot.try_with_box_mut<Tank, ()>(h) { mut t => t.shape(i.to_u64()) } ?? () }
+
+/// `a` holds the numbers of `Air`, in order.
+@inline(always)
+pub fn air_of(a: [f32]) -> Air {
+    Air {
+        dt: a[0], stiff: a[1], thick: a[2], hold: a[3], calm: a[4], drag: a[5], spin: P3 { x: a[6], y: a[7], z: a[8] }, jerk: P3 { x: a[9], y: a[10], z: a[11] },
+        poke: P3 { x: a[12], y: a[13], z: a[14] }, kick: P3 { x: a[15], y: a[16], z: a[17] }, wide: a[18], whirl: a[19], beat: a[20],
+    }
+}
+
+@export("od_step")
+pub fn od_step(h: u64, a: [f32]) {
+    if a.len() < AIR { return }
+    let air = air_of(a)
+    std.hot.try_with_box_mut<Tank, ()>(h) { mut t => t.step(air) } ?? ()
+}
+
+/// Fills one sheet for the picture. `(x, y, z)` is the way the lamp's light goes.
+@export("od_skin")
+pub fn od_skin(h: u64, mut out: [u8], x: f32, y: f32, z: f32) {
+    if out.len() != SHEET { return }
+    let t = std.hot.box_take<Tank>(h)
+    t.skin(mut out, P3 { x, y, z })
+    std.hot.box_put<Tank>(h, move t)
+}
+
+/// Copies the grains out, or in: for handing the liquid from one language to the other.
+@export("od_grains")
+pub fn od_grains(h: u64, mut p: [f32], back: u32) {
+    let t = std.hot.box_take<Tank>(h)
+    if p.len() == t.p.len() {
+        let _ = if back != 0 { std.slice.copy_from<f32>(mut t.p, p) } else { std.slice.copy_from<f32>(mut p, t.p) }
+    }
+    std.hot.box_put<Tank>(h, move t)
+}
+
+/// Copies out what pulls the liquid into its shape, and tells how many grains fill a cell.
+@export("od_push")
+pub fn od_push(h: u64, mut out: [f32]) -> f32 {
+    let t = std.hot.box_take<Tank>(h)
+    if out.len() == t.push.len() { let _ = std.slice.copy_from<f32>(mut out, t.push) }
+    let rest = t.rest
+    std.hot.box_put<Tank>(h, move t)
+    rest
+}
+
+// ---------------------------------------------------------------- the game, on the page itself
+
+@export("od_game")
+pub fn od_game() -> u64 { std.hot.box_new<Game>(Game.new()) }
+
+@export("od_tick")
+pub fn od_tick(h: u64, dt: f32, wide: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g =>
+    g.wide = keep(wide, 0.2, 5.0)
+    g.tick(keep(dt, 0.0, 0.1))
+} ?? () }
+
+@export("od_picture")
+pub fn od_picture(h: u64, mut out: [f32]) {
+    if out.len() < 48 { return }
+    let g = std.hot.box_take<Game>(h)
+    g.picture(mut out)
+    std.hot.box_put<Game>(h, move g)
+}
+
+@export("od_air")
+pub fn od_air(h: u64, mut out: [f32], steps: f32) {
+    if out.len() < 24 { return }
+    let g = std.hot.box_take<Game>(h)
+    g.air(mut out, steps)
+    std.hot.box_put<Game>(h, move g)
+}
+
+@export("od_down")
+pub fn od_down(h: u64, x: f32, y: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.down(x, y) } ?? () }
+
+@export("od_drag")
+pub fn od_drag(h: u64, x: f32, y: f32, dt: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.drag(x, y, dt) } ?? () }
+
+@export("od_up")
+pub fn od_up(h: u64, x: f32, y: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.up(x, y) } ?? () }
+
+@export("od_act")
+pub fn od_act(h: u64, what: u32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.act(what) } ?? () }
+
+/// Which shadows were found before, from a saved game.
+@export("od_recall")
+pub fn od_recall(h: u64, found: u32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.found = found & 511 } ?? () }
+
+/// What there is to read; gives back its length in bytes.
+@export("od_say")
+pub fn od_say(h: u64, mut out: [u8]) -> u32 {
+    let g = std.hot.box_take<Game>(h)
+    let b: [u8] = g.say
+    let n = std.num.min(b.len(), out.len())
+    for i in 0..n { out[i] = b[i] }
+    std.hot.box_put<Game>(h, move g)
+    n.to_u32()
+}
+
+/// What there is to hear, six numbers each; gives back how many notes, and forgets them.
+@export("od_notes")
+pub fn od_notes(h: u64, mut out: [f32]) -> u32 {
+    let g = std.hot.box_take<Game>(h)
+    let n = std.num.min(g.notes.len(), out.len() / 6)
+    for i in 0..n {
+        let a = g.notes[i]
+        let v: [f32; 6] = [a.voice, a.pitch, a.long, a.loud, a.side, a.late]
+        for k in 0..6u64 { out[i * 6 + k] = v[k] }
+    }
+    g.notes.clear()
+    std.hot.box_put<Game>(h, move g)
+    n.to_u32()
+}
+
+/// A small picture of shadow `k`, `side` dots wide and high, one byte each.
+@export("od_icon")
+pub fn od_icon(k: u32, side: u32, mut out: [u8]) {
+    let left = k.to_u64()
+    for i in 1..BODIES {
+        let b = body(i)
+        if left < b.sides.len() {
+            let s = draw(b.sides[left].shape)
+            let n = side.to_u64()
+            if out.len() < n * n { return }
+            for y in 0..n { for x in 0..n {
+                let d = s.gap(((x.to_f32() + 0.5) / n.to_f32() * 2.0 - 1.0) * 1.04, (1.0 - (y.to_f32() + 0.5) / n.to_f32() * 2.0) * 1.04)
+                out[y * n + x] = (keep(0.5 - d * n.to_f32() * 0.48, 0.0, 1.0) * 255.0).to_u32().to_u8()
+            } }
+            return
+        }
+        left -= b.sides.len()
+    }
+}

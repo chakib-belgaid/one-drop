@@ -1,0 +1,225 @@
+/// The liquid: grains that carry matter, and a grid of N x N x N nodes on which they feel each other
+/// (the moving-least-squares material point method). One cell is one unit of length.
+namespace onedrop
+
+/// Nodes along one side of the grid.
+pub const N: u64 = 64
+pub const NN: u64 = N * N
+pub const NNN: u64 = N * N * N
+/// Numbers for one grain: place and density, speed, and the three columns of how its speed changes around it.
+pub const GRAIN: u64 = 20
+
+@inline(always) fn all4(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+@inline(always) fn get4(s: [f32], at: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(s, at) }
+@inline(always) fn put4(v: simd<f32, 4>, mut s: [f32], at: u64) { std.simd.f32x4.store_slice(v, mut s, at) }
+@inline(always) fn lane(v: simd<f32, 4>, i: u64) -> f32 { std.simd.f32x4.lane(v, i) }
+
+/// Adds to three nodes side by side: one check for the whole row.
+@inline(always) fn add_row(mut row: [f32], a: simd<f32, 4>, b: simd<f32, 4>, c: simd<f32, 4>) {
+    put4(get4(row, 0) + a, mut row, 0)
+    put4(get4(row, 4) + b, mut row, 4)
+    put4(get4(row, 8) + c, mut row, 8)
+}
+
+/// How the liquid behaves in one step.
+@derive(Copy)
+pub struct Feel {
+    pub dt: f32
+    /// Grains per cell when it is at rest.
+    pub rest: f32
+    pub stiff: f32
+    pub thick: f32
+}
+
+/// Puts what the grains carry on the grid. Row by row along x, so that three nodes lie side by side.
+@overflow(wrap)
+pub fn give(p: [f32], n: u64, mut g: [f32], f: Feel) {
+    let k = f.dt * 4.0
+    let at: u64 = 0
+    for _ in 0..n {
+        let x = get4(p, at)
+        let v = get4(p, at + 4)
+        let c0 = get4(p, at + 8)
+        let c1 = get4(p, at + 12)
+        let c2 = get4(p, at + 16)
+        at += GRAIN
+        let px = lane(x, 0)
+        let py = lane(x, 1)
+        let pz = lane(x, 2)
+        let dens = lane(x, 3)
+        let bx = (px - 0.5).to_u32()
+        let by = (py - 0.5).to_u32()
+        let bz = (pz - 0.5).to_u32()
+        let fx = px - bx.to_f32()
+        let fy = py - by.to_f32()
+        let fz = pz - bz.to_f32()
+
+        // pressure pushes back when there are too many grains, and never pulls
+        let r = std.num.min(dens / f.rest, 2.5)
+        let press = std.num.max(f.stiff * (r * r - 1.0), 0.0)
+        let vol = k / std.num.max(dens, 0.2)
+        let a = vol * press
+        let b = vol * f.thick
+        // the affine part: m*C - vol*4*dt*(-p + thick*(C + C^T))
+        let c01 = (lane(c0, 1) + lane(c1, 0)) * b
+        let c02 = (lane(c0, 2) + lane(c2, 0)) * b
+        let c12 = (lane(c1, 2) + lane(c2, 1)) * b
+        let q0 = c0 + std.simd.f32x4.from_array([a - 2.0 * b * lane(c0, 0), -c01, -c02, 0.0])
+        let q1 = c1 + std.simd.f32x4.from_array([-c01, a - 2.0 * b * lane(c1, 1), -c12, 0.0])
+        let q2 = c2 + std.simd.f32x4.from_array([-c02, -c12, a - 2.0 * b * lane(c2, 2), 0.0])
+
+        let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx)
+        let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0)
+        let wx2 = 0.5 * (fx - 0.5) * (fx - 0.5)
+        let wy: [f32; 3] = [0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5)]
+        let wz: [f32; 3] = [0.5 * (1.5 - fz) * (1.5 - fz), 0.75 - (fz - 1.0) * (fz - 1.0), 0.5 * (fz - 0.5) * (fz - 0.5)]
+        let corner = v - q0 * all4(fx) - q1 * all4(fy) - q2 * all4(fz)
+        let base = ((bz.to_u64() * N + by.to_u64()) * N + bx.to_u64()) * 4
+        for kz in 0..3u64 {
+            let layer = corner + q2 * all4(kz.to_f32())
+            for jy in 0..3u64 {
+                let w = wy[jy] * wz[kz]
+                let m0 = layer + q1 * all4(jy.to_f32())
+                let m1 = m0 + q0
+                let m2 = m1 + q0
+                let i = base + (kz * NN + jy * N) * 4
+                add_row(mut g[i..i + 12], m0 * all4(w * wx0), m1 * all4(w * wx1), m2 * all4(w * wx2))
+            }
+        }
+    }
+}
+
+@derive(Copy)
+pub struct P3 { pub x: f32, pub y: f32, pub z: f32 }
+
+/// What the world does to the liquid during one step. Everything is seen from the sculpture, which itself may be turning:
+/// that is why the liquid swings outwards and lags behind.
+@derive(Copy)
+pub struct Air {
+    pub dt: f32
+    pub stiff: f32
+    pub thick: f32
+    /// How hard the shape pulls, and how much speed is lost inside it and outside.
+    pub hold: f32
+    pub calm: f32
+    pub drag: f32
+    /// How the sculpture turns, and how that changes.
+    pub spin: P3
+    pub jerk: P3
+    /// Something that pushes: where, how hard, how wide.
+    pub poke: P3
+    pub kick: P3
+    pub wide: f32
+    /// A whirl around the upright axis.
+    pub whirl: f32
+    /// Outwards from the middle: a heartbeat.
+    pub beat: f32
+}
+
+/// Turns what lies on the grid into speeds, and lets the outside world push.
+@overflow(wrap)
+pub fn settle(mut g: [f32], push: [f32], a: Air) {
+    let middle = MID
+    for z in 0..N {
+        let rz = z.to_f32() - middle
+        for y in 0..N {
+            let ry = y.to_f32() - middle
+            for x in 0..N {
+                let i = ((z * N + y) * N + x) * 4
+                let q = get4(g, i)
+                let m = lane(q, 3)
+                if m > 0.0 {
+                    let k = 1.0 / m
+                    let vx = lane(q, 0) * k
+                    let vy = lane(q, 1) * k
+                    let vz = lane(q, 2) * k
+                    let rx = x.to_f32() - middle
+                    let h = get4(push, i)
+                    // turning: the grid's own frame speeds up, swings the liquid out, and bends its way
+                    let sx = a.spin.y * rz - a.spin.z * ry + 2.0 * vx
+                    let sy = a.spin.z * rx - a.spin.x * rz + 2.0 * vy
+                    let sz = a.spin.x * ry - a.spin.y * rx + 2.0 * vz
+                    let fx = -(a.jerk.y * rz - a.jerk.z * ry) - (a.spin.y * sz - a.spin.z * sy)
+                    let fy = -(a.jerk.z * rx - a.jerk.x * rz) - (a.spin.z * sx - a.spin.x * sz)
+                    let fz = -(a.jerk.x * ry - a.jerk.y * rx) - (a.spin.x * sy - a.spin.y * sx)
+                    let ex = rx + middle - a.poke.x
+                    let ey = ry + middle - a.poke.y
+                    let ez = rz + middle - a.poke.z
+                    let near = 1.0 / (1.0 + (ex * ex + ey * ey + ez * ez) * a.wide)
+                    let near = near * near
+                    let slow = 1.0 / (1.0 + a.dt * (a.drag + (a.calm - a.drag) * lane(h, 3)))
+                    let dt = a.dt
+                    let wx = (vx + dt * (a.hold * lane(h, 0) + fx + a.kick.x * near - a.whirl * rz + a.beat * rx)) * slow
+                    let wy = (vy + dt * (a.hold * lane(h, 1) + fy + a.kick.y * near + a.beat * ry)) * slow
+                    let wz = (vz + dt * (a.hold * lane(h, 2) + fz + a.kick.z * near + a.whirl * rx + a.beat * rz)) * slow
+                    // nothing may cross more than most of a cell in one step
+                    let fast = wx * wx + wy * wy + wz * wz
+                    let cap = if fast > 0.5 { (0.5 / fast).sqrt() } else { 1.0 }
+                    put4(std.simd.f32x4.from_array([wx * cap, wy * cap, wz * cap, m]), mut g, i)
+                }
+            }
+        }
+    }
+}
+
+/// Gives the grains their speed back, and moves them.
+@overflow(wrap)
+pub fn take(mut p: [f32], n: u64, g: [f32], dt: f32) {
+    let lo = all4(2.0)
+    let hi = all4(N.to_f32() - 3.0)
+    let at: u64 = 0
+    for _ in 0..n {
+        let x = get4(p, at)
+        let px = lane(x, 0)
+        let py = lane(x, 1)
+        let pz = lane(x, 2)
+        let bx = (px - 0.5).to_u32()
+        let by = (py - 0.5).to_u32()
+        let bz = (pz - 0.5).to_u32()
+        let fx = px - bx.to_f32()
+        let fy = py - by.to_f32()
+        let fz = pz - bz.to_f32()
+        let wx0 = all4(0.5 * (1.5 - fx) * (1.5 - fx))
+        let wx1 = all4(0.75 - (fx - 1.0) * (fx - 1.0))
+        let wx2 = all4(0.5 * (fx - 0.5) * (fx - 0.5))
+        let wy: [f32; 3] = [0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5)]
+        let wz: [f32; 3] = [0.5 * (1.5 - fz) * (1.5 - fz), 0.75 - (fz - 1.0) * (fz - 1.0), 0.5 * (fz - 0.5) * (fz - 0.5)]
+        let base = ((bz.to_u64() * N + by.to_u64()) * N + bx.to_u64()) * 4
+        let v = all4(0.0)
+        let c0 = all4(0.0)
+        let c1 = all4(0.0)
+        let c2 = all4(0.0)
+        for kz in 0..3u64 {
+            for jy in 0..3u64 {
+                let i = base + (kz * NN + jy * N) * 4
+                let nodes = g[i..i + 12]
+                let n0 = get4(nodes, 0) * wx0
+                let n1 = get4(nodes, 4) * wx1
+                let n2 = get4(nodes, 8) * wx2
+                let w = wy[jy] * wz[kz]
+                let row = (n0 + n1 + n2) * all4(w)
+                v = v + row
+                c0 = c0 + (n1 + n2 + n2) * all4(w)
+                c1 = c1 + row * all4(jy.to_f32())
+                c2 = c2 + row * all4(kz.to_f32())
+            }
+        }
+        // the columns were summed from the corner: move them to the grain
+        let dens = lane(v, 3)
+        let four = all4(4.0)
+        let c0 = (c0 - v * all4(fx)) * four
+        let c1 = (c1 - v * all4(fy)) * four
+        let c2 = (c2 - v * all4(fz)) * four
+        let to = std.simd.f32x4.min(std.simd.f32x4.max(x + v * all4(dt), lo), hi).to_array()
+        let s = v.to_array()
+        put4(std.simd.f32x4.from_array([to[0], to[1], to[2], dens]), mut p, at)
+        put4(std.simd.f32x4.from_array([s[0], s[1], s[2], 1.0]), mut p, at + 4)
+        let e0 = c0.to_array()
+        let e1 = c1.to_array()
+        let e2 = c2.to_array()
+        put4(std.simd.f32x4.from_array([e0[0], e0[1], e0[2], 0.0]), mut p, at + 8)
+        put4(std.simd.f32x4.from_array([e1[0], e1[1], e1[2], 0.0]), mut p, at + 12)
+        put4(std.simd.f32x4.from_array([e2[0], e2[1], e2[2], 0.0]), mut p, at + 16)
+        at += GRAIN
+    }
+}

@@ -1,0 +1,62 @@
+/// A tool: how long a frame of the liquid takes outside the browser. `bench/run.sh` builds and calls it.
+///   speed make N START     pours N grains and writes them down, so that every language starts from the same
+///   speed run START SHEET  60 steps to settle, then 60 frames with a clock, and the last sheet for comparing
+namespace onedrop.speed
+
+const HEAD: u64 = 2 + onedrop.AIR
+const FIELD: u64 = onedrop.NNN * 4
+
+fn add(mut to: Vec<u8>, x: f32) {
+    let b = x.to_bits()
+    for k in 0..4u32 { to.push(((b >> (k * 8)) & 255).to_u8()) }
+}
+
+fn number(b: [u8], i: u64) -> f32 {
+    f32.from_bits(b[i * 4].to_u32() | (b[i * 4 + 1].to_u32() << 8) | (b[i * 4 + 2].to_u32() << 16) | (b[i * 4 + 3].to_u32() << 24))
+}
+
+fn pour(n: u64, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = onedrop.Tank.new(n)
+    t.shape(2)
+    let to: Vec<u8> = Vec.with_capacity((HEAD + FIELD + n * onedrop.GRAIN) * 4)
+    add(mut to, n.to_f32())
+    add(mut to, t.rest)
+    let air: [f32; 21] = [1.0, 0.07, 0.012, 0.04, 0.05, 0.01, 0.004, 0.03, 0.0, 0.001, 0.002, 0.0, 40.0, 32.0, 30.0, 0.02, 0.0, 0.01, 0.02, 0.0001, 0.0005]
+    for x in air { add(mut to, x) }
+    for i in 0..FIELD { add(mut to, t.push[i]) }
+    for i in 0..n * onedrop.GRAIN { add(mut to, t.p[i]) }
+    std.sys.Fs.write(path, to)?
+}
+
+fn time(from: str, path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(from)?
+    let n = number(b, 0).to_u64()
+    let t = onedrop.Tank.new(n)
+    t.rest = number(b, 1)
+    let a: [f32; 21] = [0.0; 21]
+    for i in 0..onedrop.AIR { a[i] = number(b, 2 + i) }
+    for i in 0..FIELD { t.push[i] = number(b, HEAD + i) }
+    for i in 0..n * onedrop.GRAIN { t.p[i] = number(b, HEAD + FIELD + i) }
+    let air = onedrop.air_of(a)
+    let sheet = Vec.filled(onedrop.SHEET, 0u8)
+    t.age = 0
+    for _ in 0..60u64 { t.step(air) }
+    let line = ""
+    for _ in 0..60u64 {
+        let x = std.perf.now_ns()
+        t.step(air)
+        let y = std.perf.now_ns()
+        t.skin(mut sheet, onedrop.P3 { x: -0.4, y: -0.3, z: -0.87 })
+        let z = std.perf.now_ns()
+        line = "$line${y - x}:${z - y} "
+    }
+    std.sys.Stdio.write_out("$line\n")?
+    std.sys.Fs.write(path, sheet)?
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let a = std.os.args()
+    if a.len() == 3 && a[0] == "make" { pour(std.num.parse_u64(a[1])?, a[2])? }
+    else if a.len() == 3 && a[0] == "run" { time(a[1], a[2])? }
+    else { std.sys.Stdio.write_out("speed make N START | speed run START SHEET\n")? }
+}

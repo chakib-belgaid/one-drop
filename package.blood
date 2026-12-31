@@ -1,0 +1,9 @@
+/// One Drop: a hundred thousand grains of liquid, and the shadows they can make.
+Package {
+    name: "onedrop"
+    src: "src"
+    entry: "onedrop.root"
+    deps: []
+    caps: [.Stdio, .Fs, .Env]
+    ffi: Ffi { symbols: ["od_*"] }
+}

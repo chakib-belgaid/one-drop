@@ -1,0 +1,85 @@
+/// Bodies: what is left where the shadows of several flat shapes, thrown from different sides, all agree.
+namespace onedrop
+
+/// Cells from the middle of the grid to where a flat shape's 1 lies.
+pub const SPAN: f32 = 25.0
+pub const MID: f32 = 32.0
+
+/// One shadow of a body: its shape, and how far the body is turned when it shows (in turns).
+@derive(Copy)
+pub struct Side { pub shape: Name, pub turn: f32 }
+
+pub struct Body { pub sides: Vec<Side> }
+
+/// The sculptures, in the order they come. The first is the drop itself.
+pub fn body(i: u64) -> Body {
+    let sides: Vec<Side> = []
+    match i {
+        0 => sides.push(Side { shape: .Ball, turn: 0.0 })
+        1 => sides.push(Side { shape: .Heart, turn: 0.0 })
+        2 => {
+            sides.push(Side { shape: .House, turn: 0.0 })
+            sides.push(Side { shape: .Tree, turn: 0.25 })
+        }
+        3 => {
+            sides.push(Side { shape: .Candle, turn: 0.0 })
+            sides.push(Side { shape: .Child, turn: 0.25 })
+        }
+        4 => {
+            sides.push(Side { shape: .Duck, turn: 0.0 })
+            sides.push(Side { shape: .Bunny, turn: 0.25 })
+        }
+        _ => {
+            sides.push(Side { shape: .Old, turn: 0.0 })
+            sides.push(Side { shape: .New, turn: 0.25 })
+        }
+    }
+    Body { sides }
+}
+pub const BODIES: u64 = 6
+
+/// For every node of the grid, how far it is from the body, in cells. Bodies with one shadow are as deep as a lens.
+pub fn Body.gaps(b: Body) -> Vec<f32> {
+    let out = Vec.filled(NNN, -1.0e9f32)
+    for s in b.sides {
+        // along its own direction a flat shape does not change: work it out once, finely, and read it from there
+        let shape = draw(s.shape)
+        let fine: Vec<f32> = Vec.with_capacity(256 * N)
+        for y in 0..N { for u in 0..256u64 { fine.push(shape.gap((u.to_f32() / 128.0 - 1.0) * 1.8, (y.to_f32() - MID) / SPAN) * SPAN) } }
+        let c = (s.turn * 6.2831853).cos()
+        let e = (s.turn * 6.2831853).sin()
+        for z in 0..N {
+            for x in 0..N {
+                let across = ((x.to_f32() - MID) * c + (z.to_f32() - MID) * e) / SPAN
+                let u = keep((across / 1.8 + 1.0) * 128.0, 0.0, 254.99)
+                let u0 = u.to_u64()
+                let f = u - u0.to_f32()
+                for y in 0..N {
+                    let d = fine[y * 256 + u0] * (1.0 - f) + fine[y * 256 + u0 + 1] * f
+                    let i = (z * N + y) * N + x
+                    out[i] = high(out[i], d)
+                }
+            }
+        }
+    }
+    if b.sides.len() == 1 {
+        let ball = b.sides[0].shape is .Ball
+        for z in 0..N { for y in 0..N { for x in 0..N {
+            let i = (z * N + y) * N + x
+            let dx = x.to_f32() - MID
+            let dy = y.to_f32() - MID
+            let dz = z.to_f32() - MID
+            // a ball for the drop, a cushion for the rest
+            let d = if ball { (dx * dx + dy * dy + dz * dz).sqrt() - 0.62 * SPAN } else { (dx * dx * 0.2 + dy * dy * 0.2 + dz * dz).sqrt() - 0.42 * SPAN }
+            out[i] = high(out[i], d)
+        } } }
+    }
+    out
+}
+
+/// Cells the body fills, with the ones on its skin counted in part.
+pub fn volume(gaps: Vec<f32>) -> f32 {
+    let v: f32 = 0.0
+    for d in gaps { v += keep(0.5 - d, 0.0, 1.0) }
+    v
+}

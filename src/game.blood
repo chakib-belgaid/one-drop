@@ -1,0 +1,427 @@
+/// The game: a drop of liquid, a lamp, a wall. You turn the drop until its shadow makes sense.
+namespace onedrop
+
+pub const TAU: f32 = 6.2831853
+
+@derive(Copy)
+pub enum Mode { Title, Form, Play, Melt, End }
+
+/// Something to hear: a voice, its pitch, how long, how loud, where from left to right, and how much later.
+@derive(Copy)
+pub struct Note { pub voice: f32, pub pitch: f32, pub long: f32, pub loud: f32, pub side: f32, pub late: f32 }
+
+pub struct Game {
+    pub mode: Mode
+    pub body: u64
+    pub sides: Vec<Side>
+    /// Which shadows were ever found, one bit each, in the order of the sculptures.
+    pub found: u32
+    /// Which of this sculpture's shadows were found since it formed.
+    here: u32
+    pub yaw: f32
+    pub pitch: f32
+    vyaw: f32
+    vpitch: f32
+    wide: f32
+    clock: f32
+    since: f32
+    held: bool
+    moved: f32
+    px: f32
+    py: f32
+    pub near: f32
+    /// The side the shadow is closest to, and whether it is there.
+    target: u64
+    pub locked: bool
+    left: bool
+    flash: f32
+    idle: f32
+    help: f32
+    lamp: f32
+    was: P3
+    poke: P3
+    kick: P3
+    poked: f32
+    /// Where a new sculpture turns to while it forms.
+    toyaw: f32
+    topitch: f32
+    pub say: str
+    pub said: u32
+    pub notes: Vec<Note>
+}
+
+pub fn Game.new() -> Game {
+    Game {
+        mode: .Title, body: 0, sides: [], found: 0, here: 0, yaw: 0.4, pitch: 0.2, vyaw: 0.0, vpitch: 0.0, wide: 1.6, clock: 0.0, since: 0.0, held: false, moved: 0.0, px: 0.0, py: 0.0,
+        near: 0.0, target: 0, locked: false, left: true, flash: 0.0, idle: 0.0, help: 0.0, lamp: 0.0, was: P3 { x: 0.0, y: 0.0, z: 0.0 }, poke: P3 { x: MID, y: MID, z: MID }, kick: P3 { x: 0.0, y: 0.0, z: 0.0 }, poked: 0.0, toyaw: 0.0, topitch: 0.0,
+        say: "", said: 0, notes: [],
+    }
+}
+
+fn Game.tell(mut g: Game, s: str) {
+    g.say = s.clone()
+    g.said += 1
+}
+
+/// The number of a shadow among all shadows.
+pub fn first_of(body_: u64) -> u32 {
+    let n: u32 = 0
+    for i in 1..body_ { n += body(i).sides.len().to_u32() }
+    n
+}
+
+/// Pours the drop into sculpture `i`.
+pub fn Game.go(mut g: Game, i: u64) {
+    g.body = i
+    g.sides = body(i).sides
+    g.here = 0
+    g.since = 0.0
+    g.near = 0.0
+    g.locked = false
+    g.left = true
+    g.mode = .Form
+    g.idle = 0.0
+    // start where none of the shadows can be read
+    g.toyaw = ((g.yaw + 0.5) / TAU).ceil() * TAU + (if i % 2 == 0 { -0.72 } else { 0.86 })
+    g.topitch = if i % 2 == 0 { 0.52 } else { -0.46 }
+}
+
+/// How far a turn is from making shadow `s` show, from this side or, mirrored, from behind; and which way it is off.
+fn Game.off(g: Game, s: u64) -> (f32, f32) {
+    let want = g.sides[s].turn * TAU
+    // the last one can only be read from the front
+    let half = if g.body == 5 { TAU } else { TAU * 0.5 }
+    let d = g.yaw - want
+    let d = d - (d / half).round() * half
+    ((d * d + g.pitch * g.pitch).sqrt(), d)
+}
+
+pub fn Game.tick(mut g: Game, dt: f32) {
+    let was = g.clock % 1.15
+    g.clock += dt
+    g.since += dt
+    // the heartbeat, where there is a heart
+    let now = g.clock % 1.15
+    if g.mode is .Title || g.body == 1 {
+        let loud: f32 = if g.mode is .Title { 0.5 } else { 0.3 }
+        if now < was { g.notes.push(Note { voice: 3.0, pitch: 58.0, long: 0.2, loud, side: 0.0, late: 0.0 }) }
+        if was < 0.26 && now >= 0.26 { g.notes.push(Note { voice: 3.0, pitch: 50.0, long: 0.24, loud: loud * 0.7, side: 0.0, late: 0.0 }) }
+    }
+    g.idle += dt
+    g.flash = high(g.flash - dt * 0.55, 0.0)
+    g.poked = high(g.poked - dt, 0.0)
+    let title = g.mode is .Title
+    g.lamp += ((if title { 0.8 } else { 1.0 }) - g.lamp) * (1.0 - (-dt * 1.6).exp())
+
+    if title {
+        g.yaw += dt * 0.25
+        return
+    }
+    if g.mode is .Melt {
+        g.vyaw += (3.2 - g.vyaw) * (1.0 - (-dt * 3.0).exp())
+        g.yaw += g.vyaw * dt
+        g.pitch *= (-dt * 2.0).exp()
+        if g.since > 1.5 {
+            let n = g.body + 1
+            if n < BODIES { g.go(n) } else {
+                // the last one done: the heart comes back, and stays
+                g.go(1)
+                g.mode = .End
+                g.tell("Happy new year.")
+                g.chord(0.0)
+            }
+        }
+        return
+    }
+
+    // a new sculpture turns to where none of its shadows can be read; then by hand, and on by itself for a while
+    if !g.held && g.since < 2.4 {
+        let k = 1.0 - (-dt * 2.6).exp()
+        let t = high(dt, 0.004)
+        g.vyaw = (g.toyaw - g.yaw) * k / t
+        g.vpitch = (g.topitch - g.pitch) * k / t
+        g.yaw += (g.toyaw - g.yaw) * k
+        g.pitch += (g.topitch - g.pitch) * k
+    } else if !g.held {
+        g.yaw += g.vyaw * dt
+        g.pitch += g.vpitch * dt
+        let k = (-dt * 2.4).exp()
+        g.vyaw *= k
+        g.vpitch *= k
+    }
+    g.pitch = keep(g.pitch, -1.25, 1.25)
+
+    // which shadow is closest
+    let best: f32 = 9.0
+    let way: f32 = 0.0
+    for s in 0..g.sides.len() {
+        let (d, w) = g.off(s)
+        if d < best {
+            best = d
+            way = w
+            g.target = s
+        }
+    }
+    let ready = g.since > 2.6
+    if g.mode is .Form && ready { g.mode = .Play }
+    let close = keep(1.0 - (best - 0.05) / 0.62, 0.0, 1.0)
+    g.near += (close * (if ready { 1.0 } else { 0.3 }) - g.near) * (1.0 - (-dt * 7.0).exp())
+    let slow = (g.vyaw * g.vyaw + g.vpitch * g.vpitch).sqrt() < 1.4
+
+    // the last bit goes by itself
+    if ready && !g.held && slow && best < 0.3 {
+        let k = 1.0 - (-dt * (if best < 0.13 { 6.0 } else { 1.6 })).exp()
+        g.yaw -= way * k
+        g.pitch -= g.pitch * k
+        g.vyaw *= 1.0 - k
+        g.vpitch *= 1.0 - k
+    }
+    if best > 0.3 {
+        g.locked = false
+        g.left = true
+    }
+    if ready && !g.locked && g.left && best < 0.1 && slow { g.catch() }
+
+    // a hint: a slow hand that turns it part of the way
+    if g.help > 0.0 {
+        g.help -= dt
+        let goal = g.hint_side()
+        let (d, w) = g.off(goal)
+        if d > 0.24 && !g.held {
+            let k = dt * 1.1 / high(d, 0.3)
+            g.yaw -= w * k
+            g.pitch -= g.pitch * k
+        }
+    }
+    if g.mode is .Play && !g.locked && g.idle > 26.0 {
+        g.idle = 0.0
+        g.tell(if g.here == 0 { "Turn it slowly. The hum comes into tune when you are close." } else { "There is one more shadow in it." })
+    }
+}
+
+fn Game.hint_side(g: Game) -> u64 {
+    for s in 0..g.sides.len() { if (g.here >> s.to_u32()) & 1 == 0 { return s } }
+    0
+}
+
+/// The shadow is there.
+fn Game.catch(mut g: Game) {
+    g.locked = true
+    g.left = false
+    g.flash = 1.0
+    g.help = 0.0
+    g.idle = 0.0
+    let s = g.target.to_u32()
+    let fresh = (g.here >> s) & 1 == 0
+    g.here = g.here | (1u32 << s)
+    let all = first_of(g.body) + s
+    g.found = g.found | (1u32 << all)
+    if fresh {
+        g.tell(words(g.sides[g.target].shape))
+        g.chord(if g.done() { 1.0 } else { 0.0 })
+    }
+    g.poke = P3 { x: MID, y: MID, z: MID }
+}
+
+/// Whether every shadow of this sculpture was found.
+pub fn Game.done(g: Game) -> bool { g.sides.len() > 0 && g.here.to_u64() == (1u64 << g.sides.len()) - 1 }
+
+fn words(n: Name) -> str {
+    match n {
+        .Heart => "The heart that warmed an island."
+        .House => "A house from the town of three shadows."
+        .Tree => "The same drop, a quarter turn on: a tree."
+        .Candle => "A flame has no shadow. This one does."
+        .Child => "The child with the flute."
+        .Duck => "A duckling, found again."
+        .Bunny => "And a bunny out of the blossom."
+        .Old => "The year that was."
+        .New => "The year that comes. You turned it yourself."
+        _ => ""
+    }
+}
+
+fn Game.chord(mut g: Game, more: f32) {
+    let steps: [f32; 6] = [0.0, 7.0, 12.0, 16.0, 19.0, 24.0]
+    let root = 220.0 * (((g.body % 5).to_f32() * 2.0) / 12.0 * 0.6931472).exp()
+    let n: u64 = if more > 0.5 { 6 } else { 4 }
+    for i in 0..n {
+        g.notes.push(Note { voice: 0.0, pitch: root * (steps[i] / 12.0 * 0.6931472).exp(), long: 3.2, loud: 0.16 - i.to_f32() * 0.014, side: i.to_f32() / 5.0 - 0.5, late: i.to_f32() * 0.09 })
+    }
+}
+
+// ---------------------------------------------------------------- hands
+
+/// Places on the screen are given in halves of its height, from the middle.
+pub fn Game.down(mut g: Game, x: f32, y: f32) {
+    g.held = true
+    g.moved = 0.0
+    g.px = x
+    g.py = y
+    g.vyaw = 0.0
+    g.vpitch = 0.0
+}
+
+pub fn Game.drag(mut g: Game, x: f32, y: f32, dt: f32) {
+    if !g.held { return }
+    let dx = x - g.px
+    let dy = y - g.py
+    g.px = x
+    g.py = y
+    g.moved += dx.abs() + dy.abs()
+    if g.mode is .Title || g.mode is .Melt { return }
+    let k: f32 = 1.75 / high(low(g.wide, 1.0), 0.45)
+    let ax = dx * k
+    let ay = dy * k
+    g.yaw += ax
+    g.pitch = keep(g.pitch - ay, -1.25, 1.25)
+    let t = high(dt, 0.004)
+    g.vyaw += (keep(ax / t, -14.0, 14.0) - g.vyaw) * 0.4
+    g.vpitch += (keep(-ay / t, -14.0, 14.0) - g.vpitch) * 0.4
+    g.idle = 0.0
+}
+
+pub fn Game.up(mut g: Game, x: f32, y: f32) {
+    if g.held && g.moved < 0.03 { g.tap(x, y) }
+    g.held = false
+}
+
+/// A tap on the liquid: a finger's push along the line of sight.
+fn Game.tap(mut g: Game, x: f32, y: f32) {
+    let s = g.stage()
+    let d = unit3(P3 { x: x * s.view, y: y * s.view, z: -1.0 })
+    let to = P3 { x: s.at.x - s.eye.x, y: s.at.y - s.eye.y, z: s.at.z - s.eye.z }
+    let t = dot3(to, d)
+    let hit = P3 { x: s.eye.x + d.x * t - s.at.x, y: s.eye.y + d.y * t - s.at.y, z: s.eye.z + d.z * t - s.at.z }
+    if dot3(hit, hit) > 1.1 { return }
+    let hit = P3 { x: hit.x - d.x * 0.45, y: hit.y - d.y * 0.45, z: hit.z - d.z * 0.45 }
+    let r = g.pose()
+    let l = s.lamp
+    let p = back(r, back(l, hit))
+    g.poke = P3 { x: MID + p.x * 32.0, y: MID + p.y * 32.0, z: MID + p.z * 32.0 }
+    let k = back(r, back(l, d))
+    g.kick = P3 { x: k.x * 0.16, y: k.y * 0.16, z: k.z * 0.16 }
+    g.poked = 0.16
+    g.notes.push(Note { voice: 1.0, pitch: 180.0, long: 0.5, loud: 0.2, side: x * 0.4, late: 0.0 })
+}
+
+/// The buttons: 1 begin, 2 next, 3 hint, 4 again from the start, 10 and up: straight to a sculpture.
+pub fn Game.act(mut g: Game, what: u32) {
+    if what >= 10 {
+        let i = (what - 10).to_u64()
+        if i > 0 && i < BODIES { g.go(i) }
+        return
+    }
+    match what {
+        1 => {
+            g.go(1)
+            g.tell("Drag to turn the drop. Watch its shadow.")
+            g.notes.push(Note { voice: 0.0, pitch: 110.0, long: 4.0, loud: 0.2, side: 0.0, late: 0.0 })
+        }
+        2 => if g.done() && !(g.mode is .Melt) {
+            g.mode = .Melt
+            g.since = 0.0
+            g.locked = false
+            g.tell("")
+            g.notes.push(Note { voice: 2.0, pitch: 300.0, long: 2.4, loud: 0.3, side: 0.0, late: 0.0 })
+        }
+        3 => {
+            g.help = 1.5
+            g.idle = 0.0
+        }
+        4 => {
+            g.found = 0
+            g.go(1)
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------- for the picture
+
+/// A turn, as the three columns of a matrix.
+@derive(Copy)
+pub struct Turn { pub a: P3, pub b: P3, pub c: P3 }
+
+@inline fn dot3(a: P3, b: P3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn unit3(a: P3) -> P3 {
+    let k = 1.0 / dot3(a, a).sqrt()
+    P3 { x: a.x * k, y: a.y * k, z: a.z * k }
+}
+fn cross3(a: P3, b: P3) -> P3 { P3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+/// The turn undone.
+fn back(m: Turn, v: P3) -> P3 { P3 { x: dot3(m.a, v), y: dot3(m.b, v), z: dot3(m.c, v) } }
+
+/// How the sculpture stands, seen from the lamp.
+pub fn Game.pose(g: Game) -> Turn {
+    let cy = g.yaw.cos()
+    let sy = g.yaw.sin()
+    let cp = g.pitch.cos()
+    let sp = g.pitch.sin()
+    Turn { a: P3 { x: cy, y: sp * sy, z: -cp * sy }, b: P3 { x: 0.0, y: cp, z: sp }, c: P3 { x: sy, y: -sp * cy, z: cp * cy } }
+}
+
+/// Where everything stands, for this shape of screen.
+@derive(Copy)
+pub struct Stage { pub at: P3, pub wall: P3, pub lamp: Turn, pub eye: P3, pub view: f32 }
+
+pub fn Game.stage(g: Game) -> Stage {
+    let tall = g.wide < 1.0
+    let at = if tall { P3 { x: 0.0, y: -0.84, z: 0.0 } } else { P3 { x: -1.1, y: 0.18, z: 0.0 } }
+    let wall = if tall { P3 { x: 0.0, y: 1.3, z: -1.75 } } else { P3 { x: 1.16, y: 0.3, z: -1.75 } }
+    let w = unit3(P3 { x: at.x - wall.x, y: at.y - wall.y, z: at.z - wall.z })
+    let u = unit3(P3 { x: w.z, y: 0.0, z: -w.x })
+    Stage { at, wall, lamp: Turn { a: u, b: cross3(w, u), c: w }, eye: P3 { x: 0.0, y: -0.05, z: 5.4 }, view: if tall { high(0.5, 0.262 / g.wide) } else { high(0.315, 0.47 / g.wide) } }
+}
+
+/// The numbers for one picture, in the order `web/host.js` reads them.
+pub fn Game.picture(g: Game, mut out: [f32]) requires out.len >= 48 {
+    let r = g.pose()
+    let s = g.stage()
+    let v: [P3; 7] = [r.a, r.b, r.c, s.lamp.a, s.lamp.b, s.lamp.c, s.at]
+    for i in 0..7u64 {
+        out[i * 3] = v[i].x
+        out[i * 3 + 1] = v[i].y
+        out[i * 3 + 2] = v[i].z
+    }
+    let sharp = keep(g.near * 1.1, 0.0, 1.0)
+    let rest: [f32; 27] = [
+        s.wall.x, s.wall.y, 1.42 + 0.05 * bump(g.flash), sharp * sharp,
+        g.lamp * (0.86 + 0.14 * g.near + 0.35 * g.flash * g.flash), 0.7 + 0.5 * g.near + 1.6 * bump(g.flash), g.clock, 1.0,
+        0.42, 5.2, 6.4,
+        s.eye.x, s.eye.y, s.eye.z, 1.0,
+        s.view, high(1.0 - g.clock * 0.8, 0.0),
+        match g.mode { .Title => 0.0, .Form => 1.0, .Play => 2.0, .Melt => 3.0, .End => 4.0 }, (if g.mode is .Melt { 0 } else { g.body }).to_f32(), g.found.to_f32(), g.near, (g.vyaw * g.vyaw + g.vpitch * g.vpitch).sqrt(),
+        if g.done() && !(g.mode is .Melt) && !(g.mode is .End) && g.flash < 0.2 { 1.0 } else { 0.0 },
+        g.said.to_f32(), g.here.to_f32(), g.sides.len().to_f32(), if g.locked { 1.0 } else { 0.0 },
+    ]
+    for i in 0..27u64 { out[21 + i] = rest[i] }
+}
+
+fn bump(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+
+/// What the liquid feels until the next step: the numbers of `Air`, and the way the lamp's light goes.
+pub fn Game.air(mut g: Game, mut out: [f32], steps: f32) requires out.len >= 24 {
+    let r = g.pose()
+    // the turning as the sculpture feels it, for one step of a sixtieth of a second
+    let k: f32 = 0.55 / 60.0
+    let (c, s) = (g.yaw.cos(), g.yaw.sin())
+    let w = P3 { x: g.vpitch * c * k, y: g.vyaw * k, z: g.vpitch * s * k }
+    let n = high(steps, 1.0)
+    let j = P3 { x: keep((w.x - g.was.x) / n, -0.02, 0.02), y: keep((w.y - g.was.y) / n, -0.02, 0.02), z: keep((w.z - g.was.z) / n, -0.02, 0.02) }
+    g.was = w
+    let melt = g.mode is .Melt
+    let title = g.mode is .Title
+    let early = !title && !melt && g.since < 2.4
+    // two beats, close together, then a rest
+    let t = g.clock % 1.15
+    let thump = (-t * 11.0).exp() * (t * 22.0).sin() + 0.6 * (if t > 0.26 { (-(t - 0.26) * 11.0).exp() * ((t - 0.26) * 22.0).sin() } else { 0.0 })
+    let beat = thump * (if title { 0.0022 } else if g.body == 1 { 0.0012 } else { 0.0 }) + (if g.flash > 0.0 { bump(g.flash) * (g.flash * 26.0).sin() * 0.0009 } else { 0.0 })
+    let push = if g.poked > 0.0 { 1.0f32 } else { 0.0f32 }
+    let v: [f32; 24] = [
+        1.0, 0.07, 0.012, if melt { 0.007 } else { 0.042 }, if early { 0.018 } else if melt { 0.0 } else { 0.07 }, if melt { 0.004 } else { 0.012 },
+        w.x, w.y, w.z, j.x, j.y, j.z, g.poke.x, g.poke.y, g.poke.z, g.kick.x * push, g.kick.y * push, g.kick.z * push, 0.022,
+        if melt { 0.0016 } else { 0.0 }, beat, -r.a.z, -r.b.z, -r.c.z,
+    ]
+    for i in 0..24u64 { out[i] = v[i] }
+}

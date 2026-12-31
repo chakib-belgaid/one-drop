@@ -1,0 +1,198 @@
+/// Flat shapes, as distances: below zero inside, above zero outside. x goes right, y goes up, and a shape fits in -1..1.
+namespace onedrop
+
+@derive(Copy)
+pub struct P2 { pub x: f32, pub y: f32 }
+
+@inline fn p2(x: f32, y: f32) -> P2 { P2 { x, y } }
+@inline fn low(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline fn high(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline fn keep(x: f32, a: f32, b: f32) -> f32 { high(a, low(x, b)) }
+
+/// A piece of a shape: closed outlines (an outline inside another is a hole), or a line drawn with a thick pen.
+pub struct Part {
+    pub from: Vec<P2>
+    pub to: Vec<P2>
+    pub line: bool
+    pub r: f32
+}
+
+pub struct Shape { pub parts: Vec<Part> }
+
+fn part(line: bool, r: f32) -> Part { Part { from: [], to: [], line, r } }
+
+fn Part.edges(mut s: Part, pts: Vec<P2>, closed: bool) {
+    let n = pts.len()
+    for i in 0..(if closed { n } else { n - 1 }) {
+        s.from.push(pts[i])
+        s.to.push(pts[(i + 1) % n])
+    }
+}
+
+/// How far (x, y) is from the piece.
+pub fn Part.gap(s: Part, x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e9
+    let inside = false
+    for i in 0..s.from.len() {
+        let a = s.from[i]
+        let b = s.to[i]
+        let ex = b.x - a.x
+        let ey = b.y - a.y
+        let wx = x - a.x
+        let wy = y - a.y
+        let t = keep((wx * ex + wy * ey) / high(ex * ex + ey * ey, 1.0e-9), 0.0, 1.0)
+        let dx = wx - ex * t
+        let dy = wy - ey * t
+        best = low(best, dx * dx + dy * dy)
+        if (a.y > y) != (b.y > y) && x < ex * (y - a.y) / ey + a.x { inside = !inside }
+    }
+    let d = best.sqrt()
+    if !s.line && inside { -d - s.r } else { d - s.r }
+}
+
+pub fn Shape.gap(s: Shape, x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e9
+    for p in s.parts { best = low(best, p.gap(x, y)) }
+    best
+}
+
+/// A smooth closed line through the points.
+fn smooth(pts: Vec<P2>) -> Vec<P2> {
+    let n = pts.len()
+    let out: Vec<P2> = []
+    for i in 0..n {
+        let a = pts[(i + n - 1) % n]
+        let b = pts[i]
+        let c = pts[(i + 1) % n]
+        let d = pts[(i + 2) % n]
+        for k in 0..6u64 {
+            let t = k.to_f32() / 6.0
+            let u = t * t
+            let v = u * t
+            let f0 = -0.5 * t + u - 0.5 * v
+            let f1 = 1.0 - 2.5 * u + 1.5 * v
+            let f2 = 0.5 * t + 2.0 * u - 1.5 * v
+            let f3 = -0.5 * u + 0.5 * v
+            out.push(p2(a.x * f0 + b.x * f1 + c.x * f2 + d.x * f3, a.y * f0 + b.y * f1 + c.y * f2 + d.y * f3))
+        }
+    }
+    out
+}
+
+fn round(x: f32, y: f32, rx: f32, ry: f32) -> Vec<P2> {
+    let out: Vec<P2> = []
+    for i in 0..28u64 {
+        let a = i.to_f32() / 28.0 * 6.2831853
+        out.push(p2(x + a.cos() * rx, y + a.sin() * ry))
+    }
+    out
+}
+
+/// Part of a circle, from angle `a` to angle `b`, in turns.
+fn arc(x: f32, y: f32, r: f32, a: f32, b: f32) -> Vec<P2> {
+    let out: Vec<P2> = []
+    for i in 0..19u64 {
+        let t = (a + (b - a) * i.to_f32() / 18.0) * 6.2831853
+        out.push(p2(x + t.cos() * r, y + t.sin() * r))
+    }
+    out
+}
+
+fn solid(pts: Vec<P2>, r: f32) -> Part {
+    let p = part(false, r)
+    p.edges(pts, true)
+    p
+}
+
+fn pen(pts: Vec<P2>, r: f32) -> Part {
+    let p = part(true, r)
+    p.edges(pts, false)
+    p
+}
+
+fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<P2> { [p2(x0, y0), p2(x1, y0), p2(x1, y1), p2(x0, y1)] }
+
+/// The shapes that hide in the liquid.
+@derive(Copy)
+pub enum Name { Ball, Heart, House, Tree, Candle, Child, Duck, Bunny, Star, Old, New }
+
+pub fn draw(n: Name) -> Shape {
+    let parts: Vec<Part> = []
+    match n {
+        .Ball => parts.push(solid(round(0.0, 0.0, 0.62, 0.62), 0.0))
+        .Heart => parts.push(solid(smooth([p2(0.0, -0.86), p2(-0.42, -0.42), p2(-0.8, 0.04), p2(-0.88, 0.42), p2(-0.66, 0.76), p2(-0.32, 0.8), p2(-0.07, 0.6), p2(0.0, 0.44), p2(0.07, 0.6), p2(0.32, 0.8), p2(0.66, 0.76), p2(0.88, 0.42), p2(0.8, 0.04), p2(0.42, -0.42)]), 0.0))
+        .House => {
+            let h = solid([p2(-0.62, -0.86), p2(-0.62, 0.02), p2(-0.8, 0.02), p2(-0.1, 0.72), p2(0.2, 0.42), p2(0.2, 0.86), p2(0.44, 0.86), p2(0.44, 0.18), p2(0.6, 0.02), p2(0.46, 0.02), p2(0.46, -0.86)], 0.0)
+            h.edges(quad(-0.44, -0.42, -0.12, -0.08), true)
+            h.edges([p2(0.0, -0.86), p2(0.0, -0.34), p2(0.24, -0.34), p2(0.24, -0.86)], true)
+            parts.push(h)
+        }
+        .Tree => {
+            parts.push(solid(smooth([p2(0.0, 0.86), p2(-0.34, 0.76), p2(-0.52, 0.5), p2(-0.8, 0.3), p2(-0.78, -0.02), p2(-0.46, -0.2), p2(-0.14, -0.14), p2(0.12, -0.24), p2(0.44, -0.16), p2(0.78, 0.0), p2(0.76, 0.32), p2(0.54, 0.52), p2(0.34, 0.78)]), 0.0))
+            parts.push(solid([p2(-0.13, -0.1), p2(-0.12, -0.6), p2(-0.3, -0.86), p2(0.3, -0.86), p2(0.12, -0.6), p2(0.13, -0.1)], 0.0))
+            parts.push(pen([p2(0.05, -0.46), p2(0.4, -0.1)], 0.055))
+        }
+        .Candle => {
+            parts.push(solid(smooth([p2(0.02, 0.9), p2(-0.1, 0.66), p2(-0.3, 0.42), p2(-0.31, 0.2), p2(-0.12, 0.04), p2(0.14, 0.04), p2(0.32, 0.2), p2(0.28, 0.44), p2(0.14, 0.62)]), 0.0))
+            parts.push(pen([p2(0.0, 0.14), p2(0.0, -0.1)], 0.075))
+            parts.push(solid(quad(-0.36, -0.62, 0.36, -0.1), 0.02))
+            parts.push(solid([p2(-0.74, -0.5), p2(-0.54, -0.86), p2(0.46, -0.86), p2(0.62, -0.5)], 0.02))
+            parts.push(pen(arc(0.68, -0.52, 0.2, -0.42, 0.42), 0.08))
+        }
+        .Child => {
+            parts.push(solid(round(-0.12, 0.48, 0.34, 0.34), 0.0))
+            parts.push(solid([p2(-0.54, 0.56), p2(-0.18, 0.88), p2(0.18, 0.62)], 0.04))
+            parts.push(pen([p2(0.14, 0.36), p2(0.82, 0.24)], 0.075))
+            parts.push(solid(smooth([p2(-0.1, 0.24), p2(-0.36, 0.06), p2(-0.56, -0.46), p2(-0.14, -0.56), p2(0.32, -0.46), p2(0.16, 0.06)]), 0.0))
+            parts.push(pen([p2(0.0, 0.04), p2(0.4, -0.06), p2(0.5, 0.26)], 0.085))
+            parts.push(pen([p2(-0.3, -0.4), p2(-0.34, -0.78), p2(-0.2, -0.78)], 0.09))
+            parts.push(pen([p2(0.06, -0.4), p2(0.12, -0.78), p2(0.28, -0.78)], 0.09))
+        }
+        .Duck => {
+            let head = solid(round(0.26, 0.5, 0.33, 0.33), 0.0)
+            head.edges(round(0.32, 0.58, 0.085, 0.085), true)
+            parts.push(head)
+            parts.push(solid([p2(0.5, 0.56), p2(0.9, 0.42), p2(0.52, 0.32)], 0.02))
+            parts.push(solid(smooth([p2(0.1, 0.34), p2(0.0, 0.08), p2(-0.36, 0.06), p2(-0.88, 0.26), p2(-0.78, -0.24), p2(-0.44, -0.58), p2(0.12, -0.62), p2(0.5, -0.36), p2(0.56, 0.02), p2(0.46, 0.34)]), 0.0))
+            parts.push(pen([p2(-0.2, -0.5), p2(-0.2, -0.79), p2(-0.02, -0.79)], 0.075))
+            parts.push(pen([p2(0.2, -0.5), p2(0.2, -0.79), p2(0.4, -0.79)], 0.075))
+        }
+        .Bunny => {
+            let head = solid(round(0.3, 0.12, 0.3, 0.27), 0.0)
+            head.edges(round(0.38, 0.17, 0.085, 0.085), true)
+            parts.push(head)
+            parts.push(solid(smooth([p2(0.14, 0.26), p2(-0.06, 0.6), p2(-0.06, 0.84), p2(0.1, 0.82), p2(0.26, 0.54), p2(0.3, 0.3)]), 0.0))
+            parts.push(solid(smooth([p2(0.24, 0.3), p2(0.24, 0.66), p2(0.36, 0.88), p2(0.48, 0.74), p2(0.44, 0.48), p2(0.4, 0.3)]), 0.0))
+            parts.push(solid(smooth([p2(0.2, 0.0), p2(-0.2, 0.06), p2(-0.56, -0.18), p2(-0.68, -0.56), p2(-0.5, -0.82), p2(0.0, -0.86), p2(0.42, -0.84), p2(0.44, -0.72), p2(0.24, -0.62), p2(0.36, -0.3)]), 0.0))
+            parts.push(solid(round(-0.7, -0.5, 0.16, 0.16), 0.0))
+        }
+        .Star => {
+            let s: Vec<P2> = []
+            for i in 0..10u64 {
+                let r: f32 = if i % 2 == 0 { 0.92 } else { 0.5 }
+                let a = (i.to_f32() / 10.0 + 0.25) * 6.2831853
+                s.push(p2(a.cos() * r, a.sin() * r))
+            }
+            parts.push(solid(s, 0.0))
+        }
+        .Old => {
+            two(mut parts)
+            // 6
+            parts.push(pen(arc(0.46, -0.36, 0.3, 0.0, 1.0), 0.13))
+            parts.push(pen([p2(0.16, -0.36), p2(0.2, 0.06), p2(0.36, 0.42), p2(0.6, 0.72)], 0.13))
+        }
+        .New => {
+            two(mut parts)
+            // 7
+            parts.push(pen([p2(0.16, 0.68), p2(0.78, 0.68), p2(0.58, 0.24), p2(0.42, -0.24), p2(0.36, -0.7)], 0.13))
+        }
+    }
+    Shape { parts }
+}
+
+fn two(mut parts: Vec<Part>) {
+    let line = arc(-0.46, 0.42, 0.28, 0.46, -0.1)
+    line.push(p2(-0.78, -0.68))
+    line.push(p2(-0.14, -0.68))
+    parts.push(pen(line, 0.13))
+}

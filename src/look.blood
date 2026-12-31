@@ -1,0 +1,50 @@
+/// A tool: prints every body's wished and real shadows, for a picture of them.
+namespace onedrop.look
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..onedrop.BODIES {
+        let b = onedrop.body(i)
+        let g = b.gaps()
+        out.push_str("body ${i} volume ${onedrop.volume(g)}\n")
+        for s in b.sides {
+            let shape = onedrop.draw(s.shape)
+            let c = (s.turn * 6.2831853).cos()
+            let e = (s.turn * 6.2831853).sin()
+            let wish: f32 = 0.0
+            let lost: f32 = 0.0
+            for r in 0..64u64 {
+                let y = 63 - r
+                let real = std.bytes.Bytes.new()
+                for u in 0..64u64 {
+                    // walk through the body along the light
+                    let least: f32 = 1.0e9
+                    for t in 0..64u64 {
+                        let a = u.to_f32() - 32.0
+                        let k = t.to_f32() - 32.0
+                        let x = 32.0 + a * c - k * e
+                        let z = 32.0 + a * e + k * c
+                        if x >= 0.0 && x < 64.0 && z >= 0.0 && z < 64.0 { least = onedrop.low(least, g[(z.to_u64() * 64 + y) * 64 + x.to_u64()]) }
+                    }
+                    let want = shape.gap((u.to_f32() - 32.0) / 25.0, (y.to_f32() - 32.0) / 25.0) * 25.0
+                    let w = onedrop.keep(0.5 - want, 0.0, 1.0)
+                    let h = onedrop.keep(0.5 - least, 0.0, 1.0)
+                    wish += w
+                    lost += (w - h).abs()
+                    out.push_byte(digit(w))
+                    real.push_byte(digit(h))
+                }
+                out.push_byte(32)
+                out.push_bytes(real)
+                out.push_byte(10)
+            }
+            out.push_str("off by ${lost / wish}\n")
+        }
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+fn digit(v: f32) -> u8 {
+    let k = (v * 15.0).to_u32()
+    (if k < 10 { 48 + k } else { 87 + k }).to_u8()
+}

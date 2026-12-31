@@ -1,0 +1,188 @@
+/// The skin of the liquid: every frame the grains are poured into M x M x M small boxes, smoothed, and handed over as
+/// one byte per box. Next to it goes how much light reaches each cell, and where there is nothing to look for at all.
+namespace onedrop
+
+pub const M: u64 = 128
+pub const MM: u64 = M * M
+pub const MMM: u64 = M * M * M
+/// How a box as full as the liquid at rest is written.
+const FULL: f32 = 1024.0
+
+@inline(always) fn get8(s: [i16], at: u64) -> simd<i16, 8> { std.simd.i16x8.load_slice(s, at) }
+@inline(always) fn put8(v: simd<i16, 8>, mut s: [i16], at: u64) { std.simd.i16x8.store_slice(v, mut s, at) }
+
+/// A block of boxes, and which of its rows have anything in them.
+pub struct Boxes { pub v: Vec<i16>, pub has: Vec<u8> }
+
+pub fn Boxes.new() -> Boxes { Boxes { v: Vec.filled(MMM, 0i16), has: Vec.filled(MM, 0u8) } }
+
+@inline(always) @overflow(wrap)
+fn pour2(mut row: [i16], a: i16, b: i16) {
+    row[0] = row[0] + a
+    row[1] = row[1] + b
+}
+
+/// Pours every grain into the eight boxes around it.
+@overflow(wrap)
+pub fn pour(p: [f32], n: u64, mut v: [i16], mut has: [u8], rest: f32) {
+    for r in 0..MM {
+        if has[r] != 0 {
+            std.slice.fill<i16>(mut v[r * M..r * M + M], 0)
+            has[r] = 0
+        }
+    }
+    let unit = FULL * 8.0 / rest
+    let at: u64 = 0
+    for _ in 0..n {
+        let x = get4(p, at) * all4(2.0) - all4(0.5)
+        at += GRAIN
+        let px = lane(x, 0)
+        let py = lane(x, 1)
+        let pz = lane(x, 2)
+        let bx = px.to_u32()
+        let by = py.to_u32()
+        let bz = pz.to_u32()
+        let fx = px - bx.to_f32()
+        let fy = py - by.to_f32()
+        let fz = pz - bz.to_f32()
+        let r = bz.to_u64() * M + by.to_u64()
+        let i = r * M + bx.to_u64()
+        // the eight shares, four at a time; adding this number leaves the whole part in the lowest bits
+        let whole = all4(8388608.0)
+        let gx = 1.0 - fx
+        let gy = 1.0 - fy
+        let flat = std.simd.f32x4.from_array([gx * gy, fx * gy, gx * fy, fx * fy]) * all4(unit)
+        let near = (flat * all4(1.0 - fz) + whole).to_array()
+        let far = (flat * all4(fz) + whole).to_array()
+        pour2(mut v[i..i + 2], near[0].to_bits().to_i16(), near[1].to_bits().to_i16())
+        pour2(mut v[i + M..i + M + 2], near[2].to_bits().to_i16(), near[3].to_bits().to_i16())
+        pour2(mut v[i + MM..i + MM + 2], far[0].to_bits().to_i16(), far[1].to_bits().to_i16())
+        pour2(mut v[i + MM + M..i + MM + M + 2], far[2].to_bits().to_i16(), far[3].to_bits().to_i16())
+        has[r] = 1
+        has[r + 1] = 1
+        has[r + M] = 1
+        has[r + M + 1] = 1
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn smooth_row(before: [i16], here: [i16], after: [i16], mut out: [i16], top: simd<i16, 8>, two: simd<i16, 8>) {
+    let i: u64 = 0
+    while i < M {
+        let h = std.simd.i16x8.min(get8(here, i), top)
+        put8((std.simd.i16x8.min(get8(before, i), top) + h + h + std.simd.i16x8.min(get8(after, i), top)) >> two, mut out, i)
+        i += 8
+    }
+}
+
+/// One smoothing, (before + 2 * here + after) / 4, along x (step 1), y (step M) or z (step MM), or twice as wide.
+@overflow(wrap)
+pub fn soften(a: [i16], ah: [u8], mut b: [i16], mut bh: [u8], step: u64) {
+    let rows = step / M
+    let top = std.simd.i16x8.splat(8000)
+    let two = std.simd.i16x8.splat(2)
+    for r in 0..MM {
+        let z = r / M
+        let y = r % M
+        let edge = z < 3 || y < 3 || z > M - 4 || y > M - 4
+        if !edge && (ah[r] | ah[r - rows] | ah[r + rows]) != 0 {
+            let before = a[r * M - step..r * M - step + M]
+            let here = a[r * M..r * M + M]
+            let after = a[r * M + step..r * M + step + M]
+            smooth_row(before, here, after, mut b[r * M..r * M + M], top, two)
+            bh[r] = 1
+        } else if bh[r] != 0 {
+            std.slice.fill<i16>(mut b[r * M..r * M + M], 0)
+            bh[r] = 0
+        }
+    }
+}
+
+/// Writes the boxes as bytes: 128 is the skin.
+@overflow(wrap)
+pub fn pack(a: [i16], ah: [u8], mut out: [u8]) {
+    for r in 0..MM {
+        if ah[r] == 0 { std.slice.fill<u8>(mut out[r * M..r * M + M], 0) } else { pack_row(a[r * M..r * M + M], mut out[r * M..r * M + M]) }
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn pack_row(row: [i16], mut out: [u8]) {
+    for i in 0..M { out[i] = std.num.min(row[i] >> 2, 255).to_u8() }
+}
+
+/// The most there is in each block of 8 x 8 x 8 boxes or right next to it, for skipping empty space.
+@overflow(wrap)
+pub fn blocks(skin: [u8], ah: [u8], mut out: [u8]) {
+    let most: [u8; 4096] = [0; 4096]
+    for r in 0..MM {
+        if ah[r] != 0 {
+            let row = skin[r * M..r * M + M]
+            let k = (r / M / 8 * 16 + r % M / 8) * 16
+            for x in 0..16u64 {
+                let m = most[k + x]
+                for j in 0..8u64 { m = std.num.max(m, row[x * 8 + j]) }
+                most[k + x] = m
+            }
+        }
+    }
+    for z in 0..16u64 { for y in 0..16u64 { for x in 0..16u64 {
+        let m: u8 = 0
+        for c in z.saturating_sub(1)..std.num.min(z + 2, 16) { for b in y.saturating_sub(1)..std.num.min(y + 2, 16) { for a in x.saturating_sub(1)..std.num.min(x + 2, 16) {
+            m = std.num.max(m, most[(c * 16 + b) * 16 + a])
+        } } }
+        out[(z * 16 + y) * 16 + x] = m
+    } } }
+}
+
+/// How much of the lamp's light is left in every cell. `g` holds the weight on the grid, `(lx, ly, lz)` is the way the
+/// light goes. It walks from the lamp's side slice by slice, each cell looking back to where its light came from.
+@overflow(wrap)
+pub fn shine(g: [f32], mut lit: [f32], mut out: [u8], rest: f32, lx: f32, ly: f32, lz: f32) {
+    let l: [f32; 3] = [lx, ly, lz]
+    let main: u64 = if lx.abs() >= ly.abs() && lx.abs() >= lz.abs() { 0 } else if ly.abs() >= lz.abs() { 1 } else { 2 }
+    let steps: [u64; 3] = [1, N, NN]
+    let ua: u64 = if main == 0 { 1 } else { 0 }
+    let va: u64 = if main == 2 { 1 } else { 2 }
+    let sm = steps[main]
+    let su = steps[ua]
+    let sv = steps[va]
+    let ahead = l[main] > 0.0
+    let du = -l[ua] / l[main].abs()
+    let dv = -l[va] / l[main].abs()
+    let far = (1.0 + du * du + dv * dv).sqrt() * 0.16 / rest
+    for k in 0..N {
+        let m = if ahead { k } else { N - 1 - k }
+        let slice = m * sm
+        if k == 0 {
+            for v in 0..N { for u in 0..N { lit[slice + v * sv + u * su] = 1.0 } }
+        } else {
+            let back = if ahead { slice - sm } else { slice + sm }
+            // the shift is the same for the whole slice
+            let fu = du + 1.0
+            let fv = dv + 1.0
+            let iu = fu.to_u64()
+            let iv = fv.to_u64()
+            let tu = fu - iu.to_f32()
+            let tv = fv - iv.to_f32()
+            let w00 = (1.0 - tu) * (1.0 - tv)
+            let w10 = tu * (1.0 - tv)
+            let w01 = (1.0 - tu) * tv
+            let w11 = tu * tv
+            for v in 0..N {
+                let v0 = v + iv
+                for u in 0..N {
+                    let i = slice + v * sv + u * su
+                    let u0 = u + iu
+                    if v0 < 1 || u0 < 1 || v0 >= N || u0 >= N { lit[i] = 1.0 } else {
+                        let j = back + (v0 - 1) * sv + (u0 - 1) * su
+                        let t = lit[j] * w00 + lit[j + su] * w10 + lit[j + sv] * w01 + lit[j + su + sv] * w11
+                        let d = g[i * 4 + 3]
+                        lit[i] = if d > 0.0 { t / (1.0 + d * far) } else { t }
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..NNN { out[i] = (lit[i] * 255.0).to_u32().to_u8() }
+}

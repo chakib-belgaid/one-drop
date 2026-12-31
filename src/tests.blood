@@ -1,0 +1,191 @@
+namespace onedrop
+
+fn still() -> Air {
+    let o = P3 { x: 0.0, y: 0.0, z: 0.0 }
+    Air { dt: 1.0, stiff: 0.07, thick: 0.012, hold: 0.042, calm: 0.05, drag: 0.012, spin: o, jerk: o, poke: P3 { x: MID, y: MID, z: MID }, kick: o, wide: 0.02, whirl: 0.0, beat: 0.0 }
+}
+
+/// Grains that are not numbers, or left the grid.
+fn lost(t: Tank) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.n { for k in 0..3u64 {
+        let v = t.p[i * GRAIN + k]
+        if !(v >= 2.0 && v <= 61.0) { n += 1 }
+    } }
+    n
+}
+
+test "every grain gives the grid exactly itself" {
+    let t = Tank.new(5000)
+    let g = Vec.filled(NNN * 4, 0.0f32)
+    give(t.p, t.n, mut g, Feel { dt: 1.0, rest: t.rest, stiff: 0.0, thick: 0.0 })
+    let sum: f64 = 0.0
+    for i in 0..NNN { sum += g[i * 4 + 3].to_f64() }
+    assert((sum - 5000.0).abs() < 0.5)
+}
+
+test "the liquid survives rough hands" {
+    let t = Tank.new(8000)
+    let a = still()
+    for i in 0..90u64 {
+        if i == 10 { t.shape(3) }
+        if i == 50 { t.shape(5) }
+        a.spin = P3 { x: 0.05, y: if i % 20 < 10 { 0.15 } else { -0.15 }, z: 0.0 }
+        a.jerk = P3 { x: 0.0, y: if i % 10 == 0 { 0.02 } else { 0.0 }, z: 0.02 }
+        a.kick = P3 { x: 0.4, y: -0.4, z: 0.3 }
+        t.step(a)
+    }
+    assert(lost(t) == 0)
+}
+
+test "the liquid finds the shape it is pulled into" {
+    let t = Tank.new(20000)
+    t.shape(2)
+    for _ in 0..140u64 { t.step(still()) }
+    let d = body(2).gaps()
+    let out: u64 = 0
+    for i in 0..t.n { if d[(t.p[i * GRAIN + 2].to_u64() * N + t.p[i * GRAIN + 1].to_u64()) * N + t.p[i * GRAIN].to_u64()] > 2.5 { out += 1 } }
+    assert(out.to_f32() < 0.03 * t.n.to_f32())
+}
+
+test "a sheet holds skin where the drop is and nothing far from it" {
+    let t = Tank.new(30000)
+    for _ in 0..40u64 { t.step(still()) }
+    let s = Vec.filled(SHEET, 0u8)
+    t.skin(mut s, P3 { x: 0.1, y: 0.2, z: -0.97 })
+    // the middle of the drop: full, and nowhere near the 128 that marks the skin
+    let sum: u64 = 0
+    let least: u8 = 255
+    for z in 54..74u64 { for y in 54..74u64 { for x in 54..74u64 {
+        let v = s[(z * M + y) * M + x]
+        sum += v.to_u64()
+        least = std.num.min(least, v)
+    } } }
+    assert(sum / 8000 > 225)
+    assert(least > 160)
+    assert(s[(10 * M + 10) * M + 10] == 0)
+    // light falls into the front, not to the back
+    assert(s[MMM + (50 * N + 32) * N + 32] > s[MMM + (14 * N + 32) * N + 32])
+}
+
+/// How much of a wished shadow the body does not throw, or throws too much.
+fn misses(b: Body, g: Vec<f32>, k: u64) -> f32 {
+    let shape = draw(b.sides[k].shape)
+    let c = (b.sides[k].turn * TAU).cos()
+    let e = (b.sides[k].turn * TAU).sin()
+    let wish: f32 = 0.0
+    let off: f32 = 0.0
+    for y in 0..64u64 { for u in 0..64u64 {
+        let least: f32 = 1.0e9
+        let a = u.to_f32() - 32.0
+        for t in 0..64u64 {
+            let q = t.to_f32() - 32.0
+            let x = 32.0 + a * c - q * e
+            let z = 32.0 + a * e + q * c
+            if x >= 0.0 && x < 64.0 && z >= 0.0 && z < 64.0 { least = low(least, g[(z.to_u64() * 64 + y) * 64 + x.to_u64()]) }
+        }
+        let w = keep(0.5 - shape.gap(a / SPAN, (y.to_f32() - 32.0) / SPAN) * SPAN, 0.0, 1.0)
+        wish += w
+        off += (w - keep(0.5 - least, 0.0, 1.0)).abs()
+    } }
+    off / wish
+}
+
+test "every sculpture throws the shadows it promises" {
+    for i in 1..BODIES {
+        let b = body(i)
+        let g = b.gaps()
+        for k in 0..b.sides.len() { assert(misses(b, g, k) < 0.05) }
+    }
+}
+
+/// Waits until the sculpture stands, then drags it like a hand would until shadow `s` shows.
+fn solve(mut g: Game, s: u64) {
+    for _ in 0..240u64 { g.tick(0.016) }
+    for _ in 0..12u64 {
+        if g.locked && g.target == s { return }
+        let (_, w) = g.off(s)
+        let k: f32 = 1.75
+        let dx = keep(-w / k, -0.6, 0.6)
+        let dy = keep(g.pitch / k, -0.6, 0.6)
+        g.down(0.0, 0.0)
+        for i in 1..11u64 {
+            g.drag(dx * i.to_f32() / 10.0, dy * i.to_f32() / 10.0, 0.016)
+            g.tick(0.016)
+        }
+        for _ in 0..12u64 { g.drag(dx, dy, 0.016); g.tick(0.016) }
+        g.up(dx, dy)
+        for _ in 0..70u64 { g.tick(0.016) }
+    }
+}
+
+test "a hand can play it from the first drop to the last" {
+    let g = Game.new()
+    g.tick(0.016)
+    assert(!g.done())
+    g.act(1)
+    for i in 1..BODIES {
+        assert(g.body == i)
+        assert(!g.done())
+        for s in 0..g.sides.len() { solve(mut g, s) }
+        assert(g.done())
+        g.act(2)
+        for _ in 0..100u64 { g.tick(0.016) }
+    }
+    assert(g.mode is .End)
+    assert(g.found == 511)
+}
+
+test "no shadow is given away before you turn" {
+    let g = Game.new()
+    g.act(1)
+    for i in 1..BODIES {
+        g.act(10 + i.to_u32())
+        for _ in 0..600u64 { g.tick(0.016) }
+        assert(!g.locked)
+        assert(g.here == 0)
+    }
+}
+
+test "asking for hints is enough" {
+    let g = Game.new()
+    g.act(1)
+    for i in 1..BODIES {
+        g.act(10 + i.to_u32())
+        for _ in 0..200u64 { g.tick(0.016) }
+        for _ in 0..8u64 {
+            g.act(3)
+            for _ in 0..180u64 { g.tick(0.016) }
+        }
+        assert(g.done())
+    }
+}
+
+test "the last one does not count from behind" {
+    let g = Game.new()
+    g.act(1)
+    g.act(15)
+    for _ in 0..240u64 { g.tick(0.016) }
+    g.yaw = TAU * 0.5
+    g.pitch = 0.0
+    g.vyaw = 0.0
+    for _ in 0..60u64 { g.tick(0.016) }
+    assert(!g.locked)
+}
+
+test "a tap pokes the liquid, a drag does not" {
+    let g = Game.new()
+    g.act(1)
+    g.tick(0.016)
+    let s = g.stage()
+    let x = s.at.x / (s.eye.z * s.view)
+    let y = (s.at.y - s.eye.y) / (s.eye.z * s.view)
+    g.down(x, y)
+    g.up(x, y)
+    assert(g.poked > 0.0)
+    g.poked = 0.0
+    g.down(x, y)
+    g.drag(x + 0.2, y, 0.016)
+    g.up(x + 0.2, y)
+    assert(g.poked == 0.0)
+}
