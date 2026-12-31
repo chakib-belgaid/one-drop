@@ -98,6 +98,9 @@ pub fn od_drag(h: u64, x: f32, y: f32, dt: f32) { std.hot.try_with_box_mut<Game,
 @export("od_up")
 pub fn od_up(h: u64, x: f32, y: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.up(x, y) } ?? () }
 
+@export("od_tilt")
+pub fn od_tilt(h: u64, turn: f32, nod: f32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.tilt(turn, nod) } ?? () }
+
 @export("od_act")
 pub fn od_act(h: u64, what: u32) { std.hot.try_with_box_mut<Game, ()>(h) { mut g => g.act(what) } ?? () }
 
