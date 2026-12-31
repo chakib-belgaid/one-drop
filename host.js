@@ -111,17 +111,17 @@ function turned(ev) {
   const now = held(ev), was = before; before = now; if (!was || !started || !tilts || testing || document.hidden) return;
   // the small turn between the two, about the phone's own axes
   const by = (i, j) => was[i] * now[j] + was[i + 3] * now[j + 3] + was[i + 6] * now[j + 6], x = (by(2, 1) - by(1, 2)) / 2, y = (by(0, 2) - by(2, 0)) / 2; if (Math.hypot(x, y) > .5) return; // it slept in between
-  if (Math.hypot(x, y) > .004) stay();
+  if (!rest || was.reduce((sum, _, i) => sum + rest[i] * now[i], 0) < 2.9964) { if (rest) stay(); rest = now; } // 3.4° from where it last stood, however slowly it came there
   const o = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180; e.od_tilt?.(game, x * Math.sin(o) + y * Math.cos(o), x * Math.cos(o) - y * Math.sin(o));
 }
 // Nobody touches the glass while tilting, so the phone would go dark: it stays awake until a minute after the last turn.
-let awake = null, tired = 0;
+let awake = null, tired = 0, rest = null;
 function stay() {
   clearTimeout(tired); tired = setTimeout(() => awake?.then(l => l?.release()), 6e4); if (awake || !navigator.wakeLock) return;
   awake = navigator.wakeLock.request('screen').then(l => { l.onrelease = () => { awake = null; }; return l; }, () => null); // refused, for a low battery: do not ask again
 }
 let listens = false;
-function listen(on) { if (on === listens) return; listens = on; before = null; (on ? addEventListener : removeEventListener)('deviceorientation', turned); }
+function listen(on) { if (on === listens) return; listens = on; before = rest = null; (on ? addEventListener : removeEventListener)('deviceorientation', turned); }
 /** Starts to follow the phone, and says whether it may. iPhones, and newer versions of Chrome, ask their owner first, and only after a tap. */
 async function feel() {
   if (!motion) return false; if (asks) { try { if (await motion.requestPermission() === 'denied') return false; } catch { return false; } }
