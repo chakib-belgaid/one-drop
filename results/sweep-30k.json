@@ -1,0 +1,6 @@
+{"where":"Chromium 159.0.8154.112","grains":30000,"bytes":2363392,"differ":{"blood":0,"rust":0,"rust, no vectors":0,"javascript":143}, "rounds": [
+{"blood":[7.5,3.52,3.905],"rust":[7.9,3.97,3.935],"rust, no vectors":[16.4,6.255,10.175],"javascript":[23.215,9.685,13.47]},
+{"blood":[8.08,3.86,4.265],"rust":[7.67,3.9,3.76],"rust, no vectors":[16.28,6.19,10.06],"javascript":[21.7,9.05,12.58]},
+{"blood":[7.945,3.79,4.21],"rust":[7.78,3.935,3.8],"rust, no vectors":[16.41,6.245,10.19],"javascript":[23.245,9.745,13.415]},
+{"blood":[8.11,3.84,4.305],"rust":[7.83,3.95,3.89],"rust, no vectors":[16.56,6.25,10.32],"javascript":[21.165,8.855,12.265]}
+]}

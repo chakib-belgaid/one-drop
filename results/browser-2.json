@@ -1,0 +1,14 @@
+{"where":"Chromium 159.0.8154.112","grains":100000,"bytes":2363392,"differ":{"blood":0,"rust":0,"rust, no vectors":0,"javascript":136,"blood, first version":0}, "rounds": [
+{"blood":[18.955,11.545,7.415],"rust":[16.215,10.15,6.08],"rust, no vectors":[26.55,15.42,11.105],"javascript":[45.925,28.85,16.46],"blood, first version":[21.455,13.24,7.955]},
+{"blood":[18.34,11.02,7.2],"rust":[18.075,11.49,6.12],"rust, no vectors":[31.27,18.1,12.99],"javascript":[44.18,28.57,15.625],"blood, first version":[21.02,13.17,7.895]},
+{"blood":[18.91,11.445,7.42],"rust":[14.895,9.455,5.2],"rust, no vectors":[29.1,16.9,12.17],"javascript":[41.725,26.785,14.89],"blood, first version":[21.14,13.2,7.965]},
+{"blood":[15.415,9.535,5.925],"rust":[13.69,8.785,4.875],"rust, no vectors":[31.47,18.65,12.78],"javascript":[35.335,22.57,12.78],"blood, first version":[20.725,12.945,7.78]},
+{"blood":[17.445,10.57,6.825],"rust":[15.7,10.32,5.52],"rust, no vectors":[28.865,16.99,11.92],"javascript":[41.77,26.88,14.735],"blood, first version":[23.485,14.595,8.655]},
+{"blood":[17.845,10.915,6.955],"rust":[16.04,10.385,5.605],"rust, no vectors":[31.31,18.425,12.825],"javascript":[41.59,26.775,14.75],"blood, first version":[19.91,12.385,7.455]},
+{"blood":[15.67,9.68,5.93],"rust":[14.3,9.24,4.87],"rust, no vectors":[27.885,16.94,10.975],"javascript":[43.865,28.28,15.42],"blood, first version":[16.265,10.315,6.14]},
+{"blood":[17.82,10.92,6.91],"rust":[14.04,9.1,4.925],"rust, no vectors":[30.745,17.79,12.345],"javascript":[44.215,28.55,15.705],"blood, first version":[19.82,12.47,7.49]},
+{"blood":[16.18,9.85,6.275],"rust":[16.88,10.63,6.03],"rust, no vectors":[28.59,16.87,11.6],"javascript":[44.47,28.72,15.745],"blood, first version":[20.465,12.81,7.72]},
+{"blood":[18.975,11.53,7.435],"rust":[17.885,11.375,6.51],"rust, no vectors":[31.63,18.525,13.04],"javascript":[44.09,28.565,15.625],"blood, first version":[21.205,13.305,8.055]},
+{"blood":[16.265,10.07,6.195],"rust":[17.95,11.37,6.55],"rust, no vectors":[27.21,16.245,11],"javascript":[36.425,23.49,13.01],"blood, first version":[19.055,11.875,7.13]},
+{"blood":[19.005,11.66,7.405],"rust":[15.88,10.415,5.545],"rust, no vectors":[31.39,18.52,12.855],"javascript":[38.755,25.015,13.885],"blood, first version":[17.595,10.92,6.57]}
+]}
