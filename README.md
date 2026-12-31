@@ -39,7 +39,7 @@ node bench/browser.mjs run.json 100000 12 blood=blood:onedrop.wasm rust=rust:rus
 python3 bench/native.py run.json 100000 12 blood=out/blood rust=out/rust "javascript=node bench/speed.mjs"
 ```
 
-This needs Blood, Rust with the `wasm32-unknown-unknown` target, Node.js, Python and Playwright. `bench/build.sh` builds Rattle's part only if `RATTLE` names a folder with its compiler and library. `blood, first version` in the browser runs is the [first commit](../../commits/main) of this repository.
+This needs Blood, Rust with the `wasm32-unknown-unknown` target, Node.js, Python and Playwright. `bench/build.sh` builds Rattle's part only if `RATTLE` names a folder with its compiler and library. `blood, first version` in the browser runs is [commit fc56724](https://github.com/chakib-belgaid/one-drop/tree/fc56724990a37584242b0e26e28859263eb0ce44).
 
 About Rattle: it was built with `--unproved`, so none of its guarantees apply here. Its Rust dialect checks whole numbers for overflow, which Rust's release build and Blood's `@overflow(wrap)` do not. Building the compiler takes hours and 32 GB of memory, so this one was a [community build](https://github.com/Abreto/rattle-prebuilt/releases/tag/build-3237c1496) with SHA-256 `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`, the same as [several independent builds](https://github.com/anthropics/rattle/issues/13). `bench/library.sh` compiled its standard library from the official source.
 
