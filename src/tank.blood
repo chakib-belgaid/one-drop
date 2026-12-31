@@ -75,7 +75,10 @@ pub fn Tank.fill(mut t: Tank) {
 @overflow(wrap)
 pub fn Tank.sort(mut t: Tank) {
     std.slice.fill<u32>(mut t.cells, 0)
-    for i in 0..t.n { t.cells[cell(t.p, i) + 1] = t.cells[cell(t.p, i) + 1] + 1 }
+    for i in 0..t.n {
+        let c = cell(t.p, i) + 1
+        t.cells[c] = t.cells[c] + 1
+    }
     for i in 0..NNN { t.cells[i + 1] = t.cells[i + 1] + t.cells[i] }
     for i in 0..t.n {
         let c = cell(t.p, i)
@@ -96,7 +99,10 @@ fn carry(from: [f32], mut to: [f32]) {
 }
 
 @inline(always) @overflow(wrap)
-fn cell(p: [f32], i: u64) -> u64 { (p[i * GRAIN + 2].to_u64() * N + p[i * GRAIN + 1].to_u64()) * N + p[i * GRAIN].to_u64() }
+fn cell(p: [f32], i: u64) -> u64 {
+    let s = p[i * GRAIN..i * GRAIN + 3]
+    (s[2].to_i32().to_u64() * N + s[1].to_i32().to_u64()) * N + s[0].to_i32().to_u64()
+}
 
 /// One step of the liquid.
 pub fn Tank.step(mut t: Tank, air: Air) {

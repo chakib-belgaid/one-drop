@@ -37,19 +37,19 @@ pub fn give(p: [f32], n: u64, mut g: [f32], f: Feel) {
     let k = f.dt * 4.0
     let at: u64 = 0
     for _ in 0..n {
-        let x = get4(p, at)
-        let v = get4(p, at + 4)
-        let c0 = get4(p, at + 8)
-        let c1 = get4(p, at + 12)
-        let c2 = get4(p, at + 16)
+        let s = p[at..at + GRAIN]
         at += GRAIN
-        let px = lane(x, 0)
-        let py = lane(x, 1)
-        let pz = lane(x, 2)
-        let dens = lane(x, 3)
-        let bx = (px - 0.5).to_u32()
-        let by = (py - 0.5).to_u32()
-        let bz = (pz - 0.5).to_u32()
+        let v = get4(s, 4)
+        let c0 = get4(s, 8)
+        let c1 = get4(s, 12)
+        let c2 = get4(s, 16)
+        let px = s[0]
+        let py = s[1]
+        let pz = s[2]
+        let dens = s[3]
+        let bx = (px - 0.5).to_i32()
+        let by = (py - 0.5).to_i32()
+        let bz = (pz - 0.5).to_i32()
         let fx = px - bx.to_f32()
         let fy = py - by.to_f32()
         let fz = pz - bz.to_f32()
@@ -61,12 +61,12 @@ pub fn give(p: [f32], n: u64, mut g: [f32], f: Feel) {
         let a = vol * press
         let b = vol * f.thick
         // the affine part: m*C - vol*4*dt*(-p + thick*(C + C^T))
-        let c01 = (lane(c0, 1) + lane(c1, 0)) * b
-        let c02 = (lane(c0, 2) + lane(c2, 0)) * b
-        let c12 = (lane(c1, 2) + lane(c2, 1)) * b
-        let q0 = c0 + std.simd.f32x4.from_array([a - 2.0 * b * lane(c0, 0), -c01, -c02, 0.0])
-        let q1 = c1 + std.simd.f32x4.from_array([-c01, a - 2.0 * b * lane(c1, 1), -c12, 0.0])
-        let q2 = c2 + std.simd.f32x4.from_array([-c02, -c12, a - 2.0 * b * lane(c2, 2), 0.0])
+        let c01 = (s[9] + s[12]) * b
+        let c02 = (s[10] + s[16]) * b
+        let c12 = (s[14] + s[17]) * b
+        let q0 = c0 + std.simd.f32x4.from_array([a - 2.0 * b * s[8], -c01, -c02, 0.0])
+        let q1 = c1 + std.simd.f32x4.from_array([-c01, a - 2.0 * b * s[13], -c12, 0.0])
+        let q2 = c2 + std.simd.f32x4.from_array([-c02, -c12, a - 2.0 * b * s[18], 0.0])
 
         let wx0 = 0.5 * (1.5 - fx) * (1.5 - fx)
         let wx1 = 0.75 - (fx - 1.0) * (fx - 1.0)
@@ -119,45 +119,48 @@ pub struct Air {
 /// Turns what lies on the grid into speeds, and lets the outside world push.
 @overflow(wrap)
 pub fn settle(mut g: [f32], push: [f32], a: Air) {
+    for z in 0..N { for y in 0..N {
+        let row = (z * N + y) * N * 4
+        settle_row(mut g[row..row + N * 4], push[row..row + N * 4], y.to_f32() - MID, z.to_f32() - MID, a)
+    } }
+}
+
+/// One row along x: one check for all its nodes.
+@inline(always) @overflow(wrap)
+fn settle_row(mut nodes: [f32], pull: [f32], ry: f32, rz: f32, a: Air) {
     let middle = MID
-    for z in 0..N {
-        let rz = z.to_f32() - middle
-        for y in 0..N {
-            let ry = y.to_f32() - middle
-            for x in 0..N {
-                let i = ((z * N + y) * N + x) * 4
-                let q = get4(g, i)
-                let m = lane(q, 3)
-                if m > 0.0 {
-                    let k = 1.0 / m
-                    let vx = lane(q, 0) * k
-                    let vy = lane(q, 1) * k
-                    let vz = lane(q, 2) * k
-                    let rx = x.to_f32() - middle
-                    let h = get4(push, i)
-                    // turning: the grid's own frame speeds up, swings the liquid out, and bends its way
-                    let sx = a.spin.y * rz - a.spin.z * ry + 2.0 * vx
-                    let sy = a.spin.z * rx - a.spin.x * rz + 2.0 * vy
-                    let sz = a.spin.x * ry - a.spin.y * rx + 2.0 * vz
-                    let fx = -(a.jerk.y * rz - a.jerk.z * ry) - (a.spin.y * sz - a.spin.z * sy)
-                    let fy = -(a.jerk.z * rx - a.jerk.x * rz) - (a.spin.z * sx - a.spin.x * sz)
-                    let fz = -(a.jerk.x * ry - a.jerk.y * rx) - (a.spin.x * sy - a.spin.y * sx)
-                    let ex = rx + middle - a.poke.x
-                    let ey = ry + middle - a.poke.y
-                    let ez = rz + middle - a.poke.z
-                    let near = 1.0 / (1.0 + (ex * ex + ey * ey + ez * ez) * a.wide)
-                    let near = near * near
-                    let slow = 1.0 / (1.0 + a.dt * (a.drag + (a.calm - a.drag) * lane(h, 3)))
-                    let dt = a.dt
-                    let wx = (vx + dt * (a.hold * lane(h, 0) + fx + a.kick.x * near - a.whirl * rz + a.beat * rx)) * slow
-                    let wy = (vy + dt * (a.hold * lane(h, 1) + fy + a.kick.y * near + a.beat * ry)) * slow
-                    let wz = (vz + dt * (a.hold * lane(h, 2) + fz + a.kick.z * near + a.whirl * rx + a.beat * rz)) * slow
-                    // nothing may cross more than most of a cell in one step
-                    let fast = wx * wx + wy * wy + wz * wz
-                    let cap = if fast > 0.5 { (0.5 / fast).sqrt() } else { 1.0 }
-                    put4(std.simd.f32x4.from_array([wx * cap, wy * cap, wz * cap, m]), mut g, i)
-                }
-            }
+    for x in 0..N {
+        let i = x * 4
+        let q = get4(nodes, i)
+        let m = lane(q, 3)
+        if m > 0.0 {
+            let k = 1.0 / m
+            let vx = lane(q, 0) * k
+            let vy = lane(q, 1) * k
+            let vz = lane(q, 2) * k
+            let rx = x.to_f32() - middle
+            let h = get4(pull, i)
+            // turning: the grid's own frame speeds up, swings the liquid out, and bends its way
+            let sx = a.spin.y * rz - a.spin.z * ry + 2.0 * vx
+            let sy = a.spin.z * rx - a.spin.x * rz + 2.0 * vy
+            let sz = a.spin.x * ry - a.spin.y * rx + 2.0 * vz
+            let fx = -(a.jerk.y * rz - a.jerk.z * ry) - (a.spin.y * sz - a.spin.z * sy)
+            let fy = -(a.jerk.z * rx - a.jerk.x * rz) - (a.spin.z * sx - a.spin.x * sz)
+            let fz = -(a.jerk.x * ry - a.jerk.y * rx) - (a.spin.x * sy - a.spin.y * sx)
+            let ex = rx + middle - a.poke.x
+            let ey = ry + middle - a.poke.y
+            let ez = rz + middle - a.poke.z
+            let near = 1.0 / (1.0 + (ex * ex + ey * ey + ez * ez) * a.wide)
+            let near = near * near
+            let slow = 1.0 / (1.0 + a.dt * (a.drag + (a.calm - a.drag) * lane(h, 3)))
+            let dt = a.dt
+            let wx = (vx + dt * (a.hold * lane(h, 0) + fx + a.kick.x * near - a.whirl * rz + a.beat * rx)) * slow
+            let wy = (vy + dt * (a.hold * lane(h, 1) + fy + a.kick.y * near + a.beat * ry)) * slow
+            let wz = (vz + dt * (a.hold * lane(h, 2) + fz + a.kick.z * near + a.whirl * rx + a.beat * rz)) * slow
+            // nothing may cross more than most of a cell in one step
+            let fast = wx * wx + wy * wy + wz * wz
+            let cap = if fast > 0.5 { (0.5 / fast).sqrt() } else { 1.0 }
+            put4(std.simd.f32x4.from_array([wx * cap, wy * cap, wz * cap, m]), mut nodes, i)
         }
     }
 }
@@ -169,57 +172,62 @@ pub fn take(mut p: [f32], n: u64, g: [f32], dt: f32) {
     let hi = all4(N.to_f32() - 3.0)
     let at: u64 = 0
     for _ in 0..n {
-        let x = get4(p, at)
-        let px = lane(x, 0)
-        let py = lane(x, 1)
-        let pz = lane(x, 2)
-        let bx = (px - 0.5).to_u32()
-        let by = (py - 0.5).to_u32()
-        let bz = (pz - 0.5).to_u32()
-        let fx = px - bx.to_f32()
-        let fy = py - by.to_f32()
-        let fz = pz - bz.to_f32()
-        let wx0 = all4(0.5 * (1.5 - fx) * (1.5 - fx))
-        let wx1 = all4(0.75 - (fx - 1.0) * (fx - 1.0))
-        let wx2 = all4(0.5 * (fx - 0.5) * (fx - 0.5))
-        let wy: [f32; 3] = [0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5)]
-        let wz: [f32; 3] = [0.5 * (1.5 - fz) * (1.5 - fz), 0.75 - (fz - 1.0) * (fz - 1.0), 0.5 * (fz - 0.5) * (fz - 0.5)]
-        let base = ((bz.to_u64() * N + by.to_u64()) * N + bx.to_u64()) * 4
-        let v = all4(0.0)
-        let c0 = all4(0.0)
-        let c1 = all4(0.0)
-        let c2 = all4(0.0)
-        for kz in 0..3u64 {
-            for jy in 0..3u64 {
-                let i = base + (kz * NN + jy * N) * 4
-                let nodes = g[i..i + 12]
-                let n0 = get4(nodes, 0) * wx0
-                let n1 = get4(nodes, 4) * wx1
-                let n2 = get4(nodes, 8) * wx2
-                let w = wy[jy] * wz[kz]
-                let row = (n0 + n1 + n2) * all4(w)
-                v = v + row
-                c0 = c0 + (n1 + n2 + n2) * all4(w)
-                c1 = c1 + row * all4(jy.to_f32())
-                c2 = c2 + row * all4(kz.to_f32())
-            }
-        }
-        // the columns were summed from the corner: move them to the grain
-        let dens = lane(v, 3)
-        let four = all4(4.0)
-        let c0 = (c0 - v * all4(fx)) * four
-        let c1 = (c1 - v * all4(fy)) * four
-        let c2 = (c2 - v * all4(fz)) * four
-        let to = std.simd.f32x4.min(std.simd.f32x4.max(x + v * all4(dt), lo), hi).to_array()
-        let s = v.to_array()
-        put4(std.simd.f32x4.from_array([to[0], to[1], to[2], dens]), mut p, at)
-        put4(std.simd.f32x4.from_array([s[0], s[1], s[2], 1.0]), mut p, at + 4)
-        let e0 = c0.to_array()
-        let e1 = c1.to_array()
-        let e2 = c2.to_array()
-        put4(std.simd.f32x4.from_array([e0[0], e0[1], e0[2], 0.0]), mut p, at + 8)
-        put4(std.simd.f32x4.from_array([e1[0], e1[1], e1[2], 0.0]), mut p, at + 12)
-        put4(std.simd.f32x4.from_array([e2[0], e2[1], e2[2], 0.0]), mut p, at + 16)
+        take_one(mut p[at..at + GRAIN], g, dt, lo, hi)
         at += GRAIN
     }
+}
+
+@inline(always) @overflow(wrap)
+fn take_one(mut s: [f32], g: [f32], dt: f32, lo: simd<f32, 4>, hi: simd<f32, 4>) {
+    let x = get4(s, 0)
+    let px = s[0]
+    let py = s[1]
+    let pz = s[2]
+    let bx = (px - 0.5).to_i32()
+    let by = (py - 0.5).to_i32()
+    let bz = (pz - 0.5).to_i32()
+    let fx = px - bx.to_f32()
+    let fy = py - by.to_f32()
+    let fz = pz - bz.to_f32()
+    let wx0 = all4(0.5 * (1.5 - fx) * (1.5 - fx))
+    let wx1 = all4(0.75 - (fx - 1.0) * (fx - 1.0))
+    let wx2 = all4(0.5 * (fx - 0.5) * (fx - 0.5))
+    let wy: [f32; 3] = [0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5)]
+    let wz: [f32; 3] = [0.5 * (1.5 - fz) * (1.5 - fz), 0.75 - (fz - 1.0) * (fz - 1.0), 0.5 * (fz - 0.5) * (fz - 0.5)]
+    let base = ((bz.to_u64() * N + by.to_u64()) * N + bx.to_u64()) * 4
+    let v = all4(0.0)
+    let c0 = all4(0.0)
+    let c1 = all4(0.0)
+    let c2 = all4(0.0)
+    for kz in 0..3u64 {
+        for jy in 0..3u64 {
+            let i = base + (kz * NN + jy * N) * 4
+            let nodes = g[i..i + 12]
+            let n0 = get4(nodes, 0) * wx0
+            let n1 = get4(nodes, 4) * wx1
+            let n2 = get4(nodes, 8) * wx2
+            let w = wy[jy] * wz[kz]
+            let row = (n0 + n1 + n2) * all4(w)
+            v = v + row
+            c0 = c0 + (n1 + n2 + n2) * all4(w)
+            c1 = c1 + row * all4(jy.to_f32())
+            c2 = c2 + row * all4(kz.to_f32())
+        }
+    }
+    // the columns were summed from the corner: move them to the grain
+    let dens = lane(v, 3)
+    let four = all4(4.0)
+    let c0 = (c0 - v * all4(fx)) * four
+    let c1 = (c1 - v * all4(fy)) * four
+    let c2 = (c2 - v * all4(fz)) * four
+    let to = std.simd.f32x4.min(std.simd.f32x4.max(x + v * all4(dt), lo), hi).to_array()
+    let u = v.to_array()
+    put4(std.simd.f32x4.from_array([to[0], to[1], to[2], dens]), mut s, 0)
+    put4(std.simd.f32x4.from_array([u[0], u[1], u[2], 1.0]), mut s, 4)
+    let e0 = c0.to_array()
+    let e1 = c1.to_array()
+    let e2 = c2.to_array()
+    put4(std.simd.f32x4.from_array([e0[0], e0[1], e0[2], 0.0]), mut s, 8)
+    put4(std.simd.f32x4.from_array([e1[0], e1[1], e1[2], 0.0]), mut s, 12)
+    put4(std.simd.f32x4.from_array([e2[0], e2[1], e2[2], 0.0]), mut s, 16)
 }

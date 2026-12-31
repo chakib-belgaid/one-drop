@@ -16,10 +16,20 @@ pub struct Boxes { pub v: Vec<i16>, pub has: Vec<u8> }
 
 pub fn Boxes.new() -> Boxes { Boxes { v: Vec.filled(MMM, 0i16), has: Vec.filled(MM, 0u8) } }
 
+/// Adds to two boxes side by side, and to the two a row further: one check for all four.
 @inline(always) @overflow(wrap)
-fn pour2(mut row: [i16], a: i16, b: i16) {
-    row[0] = row[0] + a
-    row[1] = row[1] + b
+fn pour4(mut v: [i16], a: [f32; 4]) {
+    v[0] = v[0] + a[0].to_bits().to_i16()
+    v[1] = v[1] + a[1].to_bits().to_i16()
+    v[M] = v[M] + a[2].to_bits().to_i16()
+    v[M + 1] = v[M + 1] + a[3].to_bits().to_i16()
+}
+
+/// Marks two rows next to each other.
+@inline(always)
+fn mark(mut has: [u8]) {
+    has[0] = 1
+    has[1] = 1
 }
 
 /// Pours every grain into the eight boxes around it.
@@ -39,9 +49,9 @@ pub fn pour(p: [f32], n: u64, mut v: [i16], mut has: [u8], rest: f32) {
         let px = lane(x, 0)
         let py = lane(x, 1)
         let pz = lane(x, 2)
-        let bx = px.to_u32()
-        let by = py.to_u32()
-        let bz = pz.to_u32()
+        let bx = px.to_i32()
+        let by = py.to_i32()
+        let bz = pz.to_i32()
         let fx = px - bx.to_f32()
         let fy = py - by.to_f32()
         let fz = pz - bz.to_f32()
@@ -54,14 +64,10 @@ pub fn pour(p: [f32], n: u64, mut v: [i16], mut has: [u8], rest: f32) {
         let flat = std.simd.f32x4.from_array([gx * gy, fx * gy, gx * fy, fx * fy]) * all4(unit)
         let near = (flat * all4(1.0 - fz) + whole).to_array()
         let far = (flat * all4(fz) + whole).to_array()
-        pour2(mut v[i..i + 2], near[0].to_bits().to_i16(), near[1].to_bits().to_i16())
-        pour2(mut v[i + M..i + M + 2], near[2].to_bits().to_i16(), near[3].to_bits().to_i16())
-        pour2(mut v[i + MM..i + MM + 2], far[0].to_bits().to_i16(), far[1].to_bits().to_i16())
-        pour2(mut v[i + MM + M..i + MM + M + 2], far[2].to_bits().to_i16(), far[3].to_bits().to_i16())
-        has[r] = 1
-        has[r + 1] = 1
-        has[r + M] = 1
-        has[r + M + 1] = 1
+        pour4(mut v[i..i + M + 2], near)
+        pour4(mut v[i + MM..i + MM + M + 2], far)
+        mark(mut has[r..r + 2])
+        mark(mut has[r + M..r + M + 2])
     }
 }
 
@@ -184,5 +190,5 @@ pub fn shine(g: [f32], mut lit: [f32], mut out: [u8], rest: f32, lx: f32, ly: f3
             }
         }
     }
-    for i in 0..NNN { out[i] = (lit[i] * 255.0).to_u32().to_u8() }
+    for i in 0..NNN { out[i] = (lit[i] * 255.0).to_i32().to_u8() }
 }
