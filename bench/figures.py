@@ -44,7 +44,7 @@ parts, said = [text(0, 16, "JavaScript misses 60 frames a second at every size."
 for v in (0, 20, 40, 60):
     parts += [line(30, Y(v), 305, Y(v)), text(24, Y(v) + 4, v, fill=SOFT, anchor="end")]
 parts += [text(X(n), 314, n, fill=SOFT, anchor="middle") for n in steps]
-parts += [line(30, Y(1000 / 60), 305, Y(1000 / 60), INK, 1.3, ' stroke-dasharray="5 4"'), text(305, Y(1000 / 60) + 17, "16.7 ms: 60 a second", anchor="end")]
+parts += [line(30, Y(1000 / 60), 305, Y(1000 / 60), INK, 1.3, ' stroke-dasharray="5 4"'), text(305, Y(1000 / 60) + 17, "60 a second", anchor="end")]
 for n, down in (("javascript", 0), ("rust, no vectors", 4), ("rust", 13), ("blood", -4)):
     ms = [median(r[n][0] for r in rounds(f"sweep-{k}k.json")) for k in steps]
     parts.append(f'<polyline points="{" ".join(f"{X(k):.1f},{Y(v):.1f}" for k, v in zip(steps, ms))}" fill="none" stroke="{COLOR[n]}" stroke-width="2.6" stroke-linejoin="round"/>')
