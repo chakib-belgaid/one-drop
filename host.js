@@ -33,12 +33,14 @@ function hear() {
 }
 
 // ------------------------------------------------------------------ the page
+const flip = (button, name, on) => { (button.lastElementChild || button).textContent = `${name} ${on ? 'on' : 'off'}`; button.classList.toggle('off', !on); };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ found, muted, level: !tilts })); } catch {} };
 const act = what => { e.od_act(game, what); wake(); };
 function words() {
   if (pic[44] !== said) { said = pic[44]; const k = e.od_say(game, pText, 240), t = new TextDecoder().decode(new Uint8Array(e.memory.buffer, pText, k)), p = $('say'); p.classList.remove('in'); setTimeout(() => { p.textContent = t; if (t) p.classList.add('in'); }, p.textContent ? 320 : 30); }
   $('next').hidden = !pic[43] || testing; $('next').textContent = pic[39] === 5 ? 'Let it go' : 'Next drop';
   $('sides').textContent = pic[38] && pic[38] < 3 && !testing ? (b => pic[46] > 1 ? `${b} of ${pic[46]} shadows found` : b ? 'Shadow found' : 'One shadow to find')([...pic[45].toString(2)].filter(c => c === '1').length) : '';
-  if (pic[40] !== found) { found = pic[40]; shelf(); try { localStorage.setItem(KEY, JSON.stringify({ found, muted })); } catch {} }
+  if (pic[40] !== found) { found = pic[40]; shelf(); save(); }
 }
 const PLACES = [1, 2, 2, 3, 3, 4, 4, 5, 5], PX = 44; let icons = null;
 function shelf() { // the shadows found so far; tap one to see its drop again
@@ -82,8 +84,8 @@ $('test').onclick = () => { if (testing || !idle && !full) return; part('limit')
 for (const id of ['native', 'more']) $(PARTS[id]).onclick = () => { if (testing) return; $('verdict').textContent = IDLE; part($(id).hidden ? id : ''); };
 const shut = () => { if (testing) return; $('verdict').textContent = IDLE; part(''); };
 $('shut').onclick = shut; $('hint').onclick = () => act(3); $('next').onclick = () => act(2);
-$('mute').onclick = () => { muted = !muted; if (x) out.gain.setTargetAtTime(muted ? 0 : .8, x.currentTime, .03); $('mute').textContent = muted ? 'Sound off' : 'Sound on'; try { localStorage.setItem(KEY, JSON.stringify({ found, muted })); } catch {} wake(); };
-$('go').onclick = () => { started = true; document.body.classList.add('playing'); act(1); };
+$('mute').onclick = () => { muted = !muted; if (x) out.gain.setTargetAtTime(muted ? 0 : .8, x.currentTime, .03); flip($('mute'), 'Sound', !muted); save(); wake(); };
+$('go').onclick = () => { started = true; document.body.classList.add('playing'); act(1); if (tilts) feel(); };
 
 const at = ev => { const r = view.getBoundingClientRect(); return [(ev.clientX - r.left - r.width / 2) / (r.height / 2), -(ev.clientY - r.top - r.height / 2) / (r.height / 2)]; };
 let finger = null, moved = 0;
@@ -91,6 +93,43 @@ view.onpointerdown = ev => { if (finger !== null || testing) return; finger = ev
 view.onpointermove = ev => { if (ev.pointerId !== finger) return; e.od_drag(game, ...at(ev), Math.min((ev.timeStamp - moved) / 1000, .1)); moved = ev.timeStamp; };
 view.onpointerup = view.onpointercancel = ev => { if (ev.pointerId !== finger) return; finger = null; e.od_up(game, ...at(ev)); view.classList.remove('held'); };
 addEventListener('keydown', ev => { const d = { ArrowLeft: [-.06, 0], ArrowRight: [.06, 0], ArrowUp: [0, .06], ArrowDown: [0, -.06] }[ev.key]; if (!d || !started || testing || finger !== null) return; ev.preventDefault(); e.od_down(game, 0, 0); e.od_drag(game, ...d, .03); e.od_up(game, ...d); });
+
+// ------------------------------------------------------------------ the phone in your hand
+// A phone tells how it is held, from its accelerometer and gyroscope. Only the change from one message to the next counts, so
+// that any way to hold it will do. How the drop follows is decided in Blood, like everything a hand does.
+const motion = matchMedia('(pointer: coarse)').matches && window.DeviceOrientationEvent, asks = motion && typeof motion.requestPermission === 'function';
+const lever = $('tilt') || document.createElement('button'); // a page from before the tilt, still in some cache, has no button
+let tilts = !matchMedia('(prefers-reduced-motion: reduce)').matches, felt = false, before = null;
+/** How the phone is turned against the earth: https://www.w3.org/TR/orientation-event/ */
+function held({ alpha, beta, gamma }) {
+  const [a, b, c] = [alpha || 0, beta, gamma].map(v => v * Math.PI / 180), [ca, sa, cb, sb, cc, sc] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(c), Math.sin(c)];
+  return [ca * cc - sa * sb * sc, -cb * sa, cc * sa * sb + ca * sc, cc * sa + ca * sb * sc, ca * cb, sa * sc - ca * cc * sb, -cb * sc, sb, cb * cc];
+}
+function turned(ev) {
+  if (ev.beta === null || ev.gamma === null) return; // a computer without the sensors says so once
+  if (!felt) { felt = true; lever.hidden = false; }
+  const now = held(ev), was = before; before = now; if (!was || !started || !tilts || testing || document.hidden) return;
+  // the small turn between the two, about the phone's own axes
+  const by = (i, j) => was[i] * now[j] + was[i + 3] * now[j + 3] + was[i + 6] * now[j + 6], x = (by(2, 1) - by(1, 2)) / 2, y = (by(0, 2) - by(2, 0)) / 2; if (Math.hypot(x, y) > .5) return; // it slept in between
+  if (Math.hypot(x, y) > .004) stay();
+  const o = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180; e.od_tilt?.(game, x * Math.sin(o) + y * Math.cos(o), x * Math.cos(o) - y * Math.sin(o));
+}
+// Nobody touches the glass while tilting, so the phone would go dark: it stays awake until a minute after the last turn.
+let awake = null, tired = 0;
+function stay() {
+  clearTimeout(tired); tired = setTimeout(() => awake?.then(l => l?.release()), 6e4); if (awake || !navigator.wakeLock) return;
+  awake = navigator.wakeLock.request('screen').then(l => { l.onrelease = () => { awake = null; }; return l; }, () => null); // refused, for a low battery: do not ask again
+}
+let listens = false;
+function listen(on) { if (on === listens) return; listens = on; before = null; (on ? addEventListener : removeEventListener)('deviceorientation', turned); }
+/** Starts to follow the phone, and says whether it may. iPhones, and newer versions of Chrome, ask their owner first, and only after a tap. */
+async function feel() {
+  if (!motion) return false; if (asks) { try { if (await motion.requestPermission() === 'denied') return false; } catch { return false; } }
+  if (!tilts) return false; // switched off again while it asked
+  listen(true); const t = performance.now(); while (!felt && performance.now() - t < 1500) await new Promise(r => setTimeout(r, 50)); if (felt && tilts) act(5); return felt;
+}
+const level = () => flip(lever, 'Tilt', tilts);
+lever.onclick = async () => { tilts = !tilts; level(); save(); if (!tilts) return listen(false); if (!await feel() && tilts) { tilts = false; listen(false); level(); save(); } };
 
 // ------------------------------------------------------------------ every frame
 let slow = 0, quick = 0, mid = 17, stuck = false; const tried = [];
@@ -121,7 +160,8 @@ function loop(now) {
   try {
     const [code, rust] = await Promise.all(['onedrop.wasm', 'rust.wasm'].map(async f => (await fetch(f)).arrayBuffer())); ({ instance: { exports: e } } = await WebAssembly.instantiate(code, {})); e.__wasm_call_ctors?.();
     game = e.od_game(); pPic = e.blood_alloc(192, 16) >>> 0; pAir = e.blood_alloc(96, 16) >>> 0; pNote = e.blood_alloc(768, 16) >>> 0; pText = e.blood_alloc(240, 16) >>> 0;
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) { e.od_recall(game, s.found | 0); if (s.muted) { muted = true; $('mute').textContent = 'Sound off'; } } } catch {}
+    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) { e.od_recall(game, s.found | 0); if (s.muted) { muted = true; flip($('mute'), 'Sound', false); } if (s.level) tilts = false; } } catch {}
+    level(); if (motion && !tilts) lever.hidden = false; else if (motion && !asks) listen(true);
     size(); tick(0); words(); worker = new Worker(new URL('tank.js', import.meta.url), { type: 'module' }); worker.onmessage = heard; worker.onerror = ev => sorry('The liquid could not start: ' + (ev.message || 'the worker did not load.'));
     worker.postMessage({ is: 'start', blood: code, rust, n: probing ? 60000 : 0 }, [code, rust]); $('go').disabled = false;
   } catch (err) { return sorry('The liquid could not start: ' + err.message); }

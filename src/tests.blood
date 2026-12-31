@@ -189,3 +189,89 @@ test "a tap pokes the liquid, a drag does not" {
     g.up(x + 0.2, y)
     assert(g.poked == 0.0)
 }
+
+/// Turns the phone by this much within `n` pictures.
+fn lean(mut g: Game, turn: f32, nod: f32, n: u64) {
+    for _ in 0..n { g.tilt(turn / n.to_f32(), nod / n.to_f32()); g.tick(0.016) }
+    for _ in 0..40u64 { g.tick(0.016) }
+}
+
+test "tilting alone can play it, and never far from a rest" {
+    let g = Game.new()
+    g.act(1)
+    for i in 1..BODIES {
+        assert(g.body == i)
+        for s in 0..g.sides.len() {
+            for _ in 0..240u64 { g.tick(0.016) }
+            for _ in 0..4u64 {
+                if g.locked && g.target == s { break }
+                let (_, w) = g.off(s)
+                // a drop is a third of its own turn away; more than half a right angle is too much for a wrist
+                assert((w / 3.0).abs() < 0.8)
+                lean(mut g, -w / 3.0, -g.pitch / 3.0, 40)
+            }
+            assert(g.here >> s.to_u32() & 1 == 1)
+        }
+        g.act(2)
+        for _ in 0..100u64 { g.tick(0.016) }
+    }
+    assert(g.found == 511)
+}
+
+test "a slow tilt gets away from a found shadow" {
+    let g = Game.new()
+    g.act(12)
+    g.mode = .Play
+    for s in 0..2u64 {
+        for _ in 0..240u64 { g.tick(0.016) }
+        for _ in 0..4u64 { if !(g.locked && g.target == s) { let (_, w) = g.off(s); lean(mut g, -w / 3.0, -g.pitch / 3.0, 40) } }
+        assert(g.locked)
+        // twenty degrees in three seconds
+        lean(mut g, 0.35, 0.0, 190)
+        let (d, _) = g.off(s)
+        assert(d > 0.6)
+    }
+}
+
+test "a phone turns the drop the way a finger does, and a finger comes first" {
+    let g = Game.new()
+    g.act(1)
+    // nothing before the drop stands
+    lean(mut g, 0.3, 0.0, 10)
+    for _ in 0..240u64 { g.tick(0.016) }
+    let (yaw, pitch) = (g.yaw, g.pitch)
+    lean(mut g, 0.1, 0.1, 10)
+    assert((g.yaw - yaw - 0.3).abs() < 0.02)
+    assert((g.pitch - pitch - 0.3).abs() < 0.02)
+    let yaw = g.yaw
+    g.down(0.0, 0.0)
+    lean(mut g, 0.5, 0.5, 10)
+    assert(g.yaw == yaw)
+    g.up(0.5, 0.0)
+    for _ in 0..40u64 { g.tick(0.016) }
+    assert((g.yaw - yaw).abs() < 0.001)
+}
+
+test "a trembling hand finds nothing, and does not lose what was found" {
+    let g = Game.new()
+    g.act(1)
+    for i in 1..BODIES {
+        g.act(10 + i.to_u32())
+        for k in 0..900u64 {
+            let t = k.to_f32() * 0.016
+            g.tilt((t * 50.0).sin() * 0.004, (t * 43.0).cos() * 0.004)
+            g.tick(0.016)
+        }
+        assert(g.here == 0)
+    }
+    g.act(11)
+    for _ in 0..240u64 { g.tick(0.016) }
+    for _ in 0..4u64 { if !g.locked { let (_, w) = g.off(0); lean(mut g, -w / 3.0, -g.pitch / 3.0, 40) } }
+    assert(g.locked)
+    for k in 0..600u64 {
+        let t = k.to_f32() * 0.016
+        g.tilt((t * 50.0).sin() * 0.004, (t * 43.0).cos() * 0.004)
+        g.tick(0.016)
+        assert(g.locked)
+    }
+}

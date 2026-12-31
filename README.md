@@ -4,6 +4,8 @@ A shadow puzzle made of liquid. Turn the drop until its shadow becomes a picture
 
 **[Play it in your browser](https://chakibbelgaid.com/one-drop/)**
 
+Drag to turn the drop, or tilt your phone.
+
 ![A sculpture of glossy red liquid in front of a lamp, and its heart-shaped shadow on the wall](docs/thumbnail.jpg)
 
 Tens of thousands of grains move in every frame. The same frame is written in [Blood](https://github.com/anomalyco/blood), Rust, [Rattle](https://github.com/anthropics/rattle) and JavaScript. The first two and JavaScript run live in the page. Rattle's compiler only makes programs for x86-64 Linux, so it is only in the benchmark.

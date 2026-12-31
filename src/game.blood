@@ -22,6 +22,11 @@ pub struct Game {
     pub pitch: f32
     vyaw: f32
     vpitch: f32
+    /// Turning the phone: what of it is still to come, and how fast it turns the drop just now.
+    tyaw: f32
+    tpitch: f32
+    wyaw: f32
+    wpitch: f32
     wide: f32
     clock: f32
     since: f32
@@ -52,7 +57,7 @@ pub struct Game {
 
 pub fn Game.new() -> Game {
     Game {
-        mode: .Title, body: 0, sides: [], found: 0, here: 0, yaw: 0.4, pitch: 0.2, vyaw: 0.0, vpitch: 0.0, wide: 1.6, clock: 0.0, since: 0.0, held: false, moved: 0.0, px: 0.0, py: 0.0,
+        mode: .Title, body: 0, sides: [], found: 0, here: 0, yaw: 0.4, pitch: 0.2, vyaw: 0.0, vpitch: 0.0, tyaw: 0.0, tpitch: 0.0, wyaw: 0.0, wpitch: 0.0, wide: 1.6, clock: 0.0, since: 0.0, held: false, moved: 0.0, px: 0.0, py: 0.0,
         near: 0.0, target: 0, locked: false, left: true, flash: 0.0, idle: 0.0, help: 0.0, lamp: 0.0, was: P3 { x: 0.0, y: 0.0, z: 0.0 }, poke: P3 { x: MID, y: MID, z: MID }, kick: P3 { x: 0.0, y: 0.0, z: 0.0 }, poked: 0.0, toyaw: 0.0, topitch: 0.0,
         say: "", said: 0, notes: [],
     }
@@ -111,6 +116,7 @@ pub fn Game.tick(mut g: Game, dt: f32) {
     g.flash = high(g.flash - dt * 0.55, 0.0)
     g.poked = high(g.poked - dt, 0.0)
     let title = g.mode is .Title
+    g.lean(dt)
     g.lamp += ((if title { 0.8 } else { 1.0 }) - g.lamp) * (1.0 - (-dt * 1.6).exp())
 
     if title {
@@ -166,11 +172,12 @@ pub fn Game.tick(mut g: Game, dt: f32) {
     if g.mode is .Form && ready { g.mode = .Play }
     let close = keep(1.0 - (best - 0.05) / 0.62, 0.0, 1.0)
     g.near += (close * (if ready { 1.0 } else { 0.3 }) - g.near) * (1.0 - (-dt * 7.0).exp())
-    let slow = (g.vyaw * g.vyaw + g.vpitch * g.vpitch).sqrt() < 1.4
+    let slow = g.speed() < 1.4
 
-    // the last bit goes by itself
+    // the last bit goes by itself, unless the phone is still turning
+    let still = 1.0 - low((g.wyaw * g.wyaw + g.wpitch * g.wpitch).sqrt() * 2.0, 1.0)
     if ready && !g.held && slow && best < 0.3 {
-        let k = 1.0 - (-dt * (if best < 0.13 { 6.0 } else { 1.6 })).exp()
+        let k = 1.0 - (-dt * still * (if best < 0.13 { 6.0 } else { 1.6 })).exp()
         g.yaw -= way * k
         g.pitch -= g.pitch * k
         g.vyaw *= 1.0 - k
@@ -252,6 +259,44 @@ fn Game.chord(mut g: Game, more: f32) {
 
 // ---------------------------------------------------------------- hands
 
+/// The phone was turned by this much, in radians: its right edge away from you, and its top edge towards you. The drop turns
+/// the same way, but further, so that the wrist never has to go far. A finger on the glass comes first.
+pub fn Game.tilt(mut g: Game, turn: f32, nod: f32) {
+    if g.held || g.mode is .Title || g.mode is .Melt || g.since < 2.4 { return }
+    let far: f32 = 3.0
+    g.tyaw += turn * far
+    g.tpitch += nod * far
+}
+
+/// Lets the drop follow the phone, a little late, so that a trembling hand does not show.
+fn Game.lean(mut g: Game, dt: f32) {
+    if g.held || g.mode is .Title || g.mode is .Melt || g.since < 2.4 {
+        g.tyaw = 0.0
+        g.tpitch = 0.0
+        g.wyaw = 0.0
+        g.wpitch = 0.0
+        return
+    }
+    let k = 1.0 - (-dt * 14.0).exp()
+    let t = high(dt, 0.004)
+    let ax = g.tyaw * k
+    let ay = keep(g.pitch + g.tpitch * k, -1.25, 1.25) - g.pitch
+    g.tyaw -= ax
+    g.tpitch *= 1.0 - k
+    g.yaw += ax
+    g.pitch += ay
+    g.wyaw = keep(ax / t, -14.0, 14.0)
+    g.wpitch = keep(ay / t, -14.0, 14.0)
+    if g.wyaw * g.wyaw + g.wpitch * g.wpitch > 0.1 { g.idle = 0.0 }
+}
+
+/// How fast the drop turns, by hand and by phone.
+fn Game.speed(g: Game) -> f32 {
+    let x = g.vyaw + g.wyaw
+    let y = g.vpitch + g.wpitch
+    (x * x + y * y).sqrt()
+}
+
 /// Places on the screen are given in halves of its height, from the middle.
 pub fn Game.down(mut g: Game, x: f32, y: f32) {
     g.held = true
@@ -305,7 +350,7 @@ fn Game.tap(mut g: Game, x: f32, y: f32) {
     g.notes.push(Note { voice: 1.0, pitch: 180.0, long: 0.5, loud: 0.2, side: x * 0.4, late: 0.0 })
 }
 
-/// The buttons: 1 begin, 2 next, 3 hint, 4 again from the start, 10 and up: straight to a sculpture.
+/// The buttons: 1 begin, 2 next, 3 hint, 4 again from the start, 5 the phone can be tilted, 10 and up: straight to a sculpture.
 pub fn Game.act(mut g: Game, what: u32) {
     if what >= 10 {
         let i = (what - 10).to_u64()
@@ -333,6 +378,8 @@ pub fn Game.act(mut g: Game, what: u32) {
             g.found = 0
             g.go(1)
         }
+        // said only while the first words still stand
+        5 => if g.body == 1 && g.here == 0 && !(g.mode is .Title) && !(g.mode is .End) { g.tell("Tilt or drag the drop. Watch its shadow.") }
         _ => {}
     }
 }
@@ -391,7 +438,7 @@ pub fn Game.picture(g: Game, mut out: [f32]) requires out.len >= 48 {
         0.42, 5.2, 6.4,
         s.eye.x, s.eye.y, s.eye.z, 1.0,
         s.view, high(1.0 - g.clock * 0.8, 0.0),
-        match g.mode { .Title => 0.0, .Form => 1.0, .Play => 2.0, .Melt => 3.0, .End => 4.0 }, (if g.mode is .Melt { 0 } else { g.body }).to_f32(), g.found.to_f32(), g.near, (g.vyaw * g.vyaw + g.vpitch * g.vpitch).sqrt(),
+        match g.mode { .Title => 0.0, .Form => 1.0, .Play => 2.0, .Melt => 3.0, .End => 4.0 }, (if g.mode is .Melt { 0 } else { g.body }).to_f32(), g.found.to_f32(), g.near, g.speed(),
         if g.done() && !(g.mode is .Melt) && !(g.mode is .End) && g.flash < 0.2 { 1.0 } else { 0.0 },
         g.said.to_f32(), g.here.to_f32(), g.sides.len().to_f32(), if g.locked { 1.0 } else { 0.0 },
     ]
@@ -406,7 +453,8 @@ pub fn Game.air(mut g: Game, mut out: [f32], steps: f32) requires out.len >= 24 
     // the turning as the sculpture feels it, for one step of a sixtieth of a second
     let k: f32 = 0.55 / 60.0
     let (c, s) = (g.yaw.cos(), g.yaw.sin())
-    let w = P3 { x: g.vpitch * c * k, y: g.vyaw * k, z: g.vpitch * s * k }
+    let nod = g.vpitch + g.wpitch
+    let w = P3 { x: nod * c * k, y: (g.vyaw + g.wyaw) * k, z: nod * s * k }
     let n = high(steps, 1.0)
     let j = P3 { x: keep((w.x - g.was.x) / n, -0.02, 0.02), y: keep((w.y - g.was.y) / n, -0.02, 0.02), z: keep((w.z - g.was.z) / n, -0.02, 0.02) }
     g.was = w

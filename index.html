@@ -22,8 +22,8 @@
 </head>
 <body>
 <main>
-  <canvas id="view" aria-label="A drop of red liquid in front of a lamp, and its shadow on the wall. Drag to turn it, tap to poke it. The arrow keys turn it too."></canvas>
-  <header><div id="shelf" aria-label="Shadows found"></div><div id="tools"><button id="hint" type="button">Hint</button><button id="mute" type="button">Sound on</button></div></header>
+  <canvas id="view" aria-label="A drop of red liquid in front of a lamp, and its shadow on the wall. Drag to turn it, tap to poke it. The arrow keys turn it too, and so does tilting a phone."></canvas>
+  <header><div id="shelf" aria-label="Shadows found"></div><div id="tools"><button id="hint" type="button">Hint</button><button id="tilt" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.2" y="4.5" width="7.6" height="15" rx="1.8" transform="rotate(20 12 12)"/><path d="M3.2 9.2a9.6 9.6 0 0 0 1 8.2M20.8 14.8a9.6 9.6 0 0 0-1-8.2"/><path class="no" d="M4 4l16 16"/></svg><span>Tilt on</span></button><button id="mute" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.6l4.9 4v-13l-4.9 4zM15.8 9a4.2 4.2 0 0 1 0 6M18.4 6.4a8 8 0 0 1 0 11.2"/><path class="no" d="M4 4l16 16"/></svg><span>Sound on</span></button></div></header>
   <div id="talk"><p id="say" role="status"></p><p id="sides"></p><button id="next" type="button" class="main" hidden>Next drop</button></div>
   <section id="title"><h1>One Drop</h1><p>It has more than one shadow.</p><button id="go" type="button" class="main" disabled>Hold it to the light</button></section>
   <aside id="race" aria-label="Programming languages compared">
